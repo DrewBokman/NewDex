@@ -1,0 +1,280 @@
+local TextService = game:GetService("TextService")
+local UserInputService = game:GetService("UserInputService")
+
+local Dex = script:FindFirstAncestor("main_NewDex")
+
+local Colors = require(script.Parent.Parent.Colors)
+local CompletionPopup = require(script.Parent.CompletionPopup)
+local Corner = require(Dex.Components.Corner)
+local Highlighter = require(script.Parent.Parent.Luau.Highlighter)
+local Input = require(Dex.Core.Input)
+local New = require(Dex.Core.New)
+local State = require(Dex.Core.State)
+local Theme = require(Dex.Theme)
+
+
+--[[
+	options: Text (State), Placeholder, OnSubmit, Complete(text, cursor, explicit)?, Overlay?, Diagnostics?, Props
+	Returns the frame, the TextBox and { IsSuggesting }
+]]
+return function(scope, options)
+	local text = options.Text
+	local diagnostics = options.Diagnostics or State.value({})
+	local container = New(scope, "Frame", { BackgroundColor3 = Theme.color("Field"), BackgroundTransparency = 0 })
+	for property, value in options.Props or {} do
+		(container :: any)[property] = value
+	end
+	Corner(scope, container, "Medium", "BorderSubtle")
+
+	local scroller = New(scope, "ScrollingFrame", {
+		AutomaticCanvasSize = Enum.AutomaticSize.X,
+		Position = UDim2.fromOffset(8, 0),
+		ScrollBarThickness = 0,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		Size = UDim2.new(1, -16, 1, 0),
+		Parent = container,
+	})
+	local underlines = New(scope, "Frame", { Size = UDim2.fromScale(1, 1), Parent = scroller })
+	local highlighted = New(scope, "TextLabel", {
+		AutomaticSize = Enum.AutomaticSize.X,
+		Font = Enum.Font.Code,
+		RichText = true,
+		Size = UDim2.fromScale(0, 1),
+		TextColor3 = Theme.color("Text"),
+		TextSize = Theme.Text.Body,
+		Parent = scroller,
+	})
+	local box = New(scope, "TextBox", {
+		AutomaticSize = Enum.AutomaticSize.X,
+		Font = Enum.Font.Code,
+		PlaceholderColor3 = Theme.color("TextDisabled"),
+		PlaceholderText = options.Placeholder,
+		Size = UDim2.fromScale(1, 1),
+		TextColor3 = Theme.color("Text"),
+		TextSize = Theme.Text.Body,
+		ZIndex = 2,
+		Parent = scroller,
+	})
+	local charWidth = TextService:GetTextSize(string.rep("M", 40), Theme.Text.Body, Enum.Font.Code, Vector2.new(1e6, 1e6)).X
+		/ 40
+
+	-- position is in bytes, so count characters
+	local function widthBefore(position: number): number
+		local before = string.sub(text:get(), 1, position - 1)
+		return (utf8.len(before) or #before) * charWidth
+	end
+
+	local function update()
+		local colors = {}
+		for _, kind in Colors.Code do
+			colors[kind] = Theme.color(`Code{kind}`):get():ToHex()
+		end
+		highlighted.Text = Highlighter.format(text:get(), colors)
+		-- The label shows the text, the box just has the caret
+		box.TextTransparency = if text:get() == "" then 0 else 1
+	end
+
+	local markScope = scope:Child()
+	local function drawDiagnostics()
+		markScope:Clear()
+		local length = #text:get()
+		for _, diagnostic in diagnostics:get() do
+			local start = math.clamp(diagnostic.Start, 1, length + 1)
+			local finish = math.clamp(diagnostic.Finish, start, math.max(start, length))
+			local x = widthBefore(start)
+			New(markScope, "Frame", {
+				BackgroundColor3 = Theme.color(Colors.Severity[diagnostic.Severity] or "Info"),
+				BackgroundTransparency = if diagnostic.Severity == "Info" then 0.5 else 0,
+				Position = UDim2.new(0, x, 1, -6),
+				Size = UDim2.fromOffset(math.max(charWidth, widthBefore(finish + 1) - x), 2),
+				Parent = underlines,
+			})
+		end
+	end
+	scope:Add(diagnostics:onChange(drawDiagnostics))
+	scope:Add(Theme.Mode:onChange(drawDiagnostics))
+
+	local suggestions = nil
+	local lastCursor = 1
+	local accept
+	local popup = options.Overlay and CompletionPopup(scope, options.Overlay, function(item)
+		accept(item)
+	end)
+
+	local function closePopup()
+		suggestions = nil
+		if popup then
+			popup.Hide()
+		end
+	end
+
+	local function suggest(explicit: boolean?)
+		if not popup or not options.Complete or not box:IsFocused() then
+			return
+		end
+		local result = options.Complete(box.Text, box.CursorPosition, explicit)
+		if not result or #result.Items == 0 then
+			closePopup()
+			return
+		end
+		suggestions = result
+		local x = scroller.AbsolutePosition.X - scroller.CanvasPosition.X + widthBefore(result.From)
+		popup.Show(
+			result.Items,
+			Vector2.new(x, container.AbsolutePosition.Y + container.AbsoluteSize.Y + 2),
+			Vector2.new(x, container.AbsolutePosition.Y - 2)
+		)
+	end
+
+	-- Text we set ourselves. A flag doesn't work with deferred signals.
+	local expected = {}
+	local function setText(value: string)
+		if box.Text ~= value then
+			expected[value] = true
+			box.Text = value
+		end
+	end
+
+	accept = function(chosen)
+		local current = suggestions
+		local item = chosen or (popup and popup.Selected())
+		closePopup()
+		if not current or not item then
+			return
+		end
+		local cursor = if box.CursorPosition > 0 then box.CursorPosition else lastCursor
+		local source = box.Text
+		local replacement = item.Insert or item.Label
+		local from = item.From or current.From
+		setText(string.sub(source, 1, from - 1) .. replacement .. string.sub(source, cursor))
+		if not box:IsFocused() then
+			box:CaptureFocus()
+		end
+		box.CursorPosition = from + #replacement
+	end
+
+	local previous = ""
+	-- Ignore tabs typed before this time, the key was already handled
+	local swallowTabUntil = 0
+	scope:Connect(box:GetPropertyChangedSignal("Text"), function()
+		local line = string.gsub(box.Text, "[\r\n]+", " ")
+		if string.find(line, "\t") then
+			local cursor = box.CursorPosition
+			local tab = string.find(line, "\t")
+			local before = string.sub(line, 1, math.max(0, cursor - 1))
+			if os.clock() < swallowTabUntil then
+				swallowTabUntil = 0
+				line = string.sub(line, 1, tab - 1) .. string.sub(line, tab + 1)
+				if cursor > tab then
+					before = string.sub(before, 1, tab - 1) .. string.sub(before, tab + 1)
+				end
+			end
+			line = string.gsub(line, "\t", "    ")
+			box.Text = line
+			if cursor > 0 then
+				box.CursorPosition = #string.gsub(before, "\t", "    ") + 1
+			end
+			return
+		elseif line ~= box.Text then
+			box.Text = line
+			return
+		end
+		local old = previous
+		previous = line
+		text:set(line)
+		if expected[line] then
+			expected[line] = nil
+			return
+		end
+		-- Suggest while typing a word or erasing
+		local typed = #line == #old + 1 and string.sub(line, box.CursorPosition - 1, box.CursorPosition - 1)
+		local isWord = typed and string.find(typed, "^[%w_%.:\"'%[]$")
+		if isWord or (suggestions and #line == #old - 1) then
+			suggest(false)
+		else
+			closePopup()
+		end
+	end)
+	scope:Add(text:onChange(function(value)
+		if box.Text ~= value then
+			box.Text = value
+		end
+		update()
+		drawDiagnostics()
+	end))
+	scope:Add(Theme.Mode:observe(update))
+	scope:Connect(box:GetPropertyChangedSignal("CursorPosition"), function()
+		if box.CursorPosition > 0 then
+			lastCursor = box.CursorPosition
+		end
+		if box.CursorPosition > 0 and #box.Text > 0 then
+			local x = widthBefore(box.CursorPosition)
+			local left, width = scroller.CanvasPosition.X, scroller.AbsoluteWindowSize.X
+			if x < left then
+				scroller.CanvasPosition = Vector2.new(x, 0)
+			elseif x > left + width - 4 then
+				scroller.CanvasPosition = Vector2.new(x - width + 4, 0)
+			end
+		end
+		-- This can run before the text handler if signals are deferred
+		if suggestions and box.Text == previous then
+			local word = string.sub(box.Text, suggestions.From, box.CursorPosition - 1)
+			if box.CursorPosition < suggestions.From or string.find(word, "[^%w_]") then
+				closePopup()
+			end
+		end
+	end)
+	scope:Connect(box.FocusLost, function(enterPressed)
+		if enterPressed and suggestions then
+			-- Enter picks the suggestion
+			accept()
+			return
+		elseif enterPressed then
+			options.OnSubmit()
+		end
+		task.delay(0.4, function()
+			if not box:IsFocused() and not scope:IsDestroyed() then
+				closePopup()
+			end
+		end)
+	end)
+	scope:Connect(UserInputService.InputBegan, function(input)
+		if input.UserInputType ~= Enum.UserInputType.Keyboard or not box:IsFocused() then
+			return
+		end
+		local key = input.KeyCode
+		if suggestions and (key == Enum.KeyCode.Up or key == Enum.KeyCode.Down) then
+			popup.Move(if key == Enum.KeyCode.Up then -1 else 1)
+		elseif key == Enum.KeyCode.Escape then
+			closePopup()
+		elseif key == Enum.KeyCode.Tab and suggestions then
+			-- The box might type a tab before or after this
+			swallowTabUntil = os.clock() + 0.3
+			local cursor = box.CursorPosition
+			if cursor > 1 and string.sub(box.Text, cursor - 1, cursor - 1) == "\t" then
+				setText(string.sub(box.Text, 1, cursor - 2) .. string.sub(box.Text, cursor))
+				box.CursorPosition = cursor - 1
+				swallowTabUntil = 0
+			end
+			accept()
+		elseif
+			key == Enum.KeyCode.Space
+			and Input.isCtrlDown()
+		then
+			task.defer(function()
+				local cursor = box.CursorPosition
+				if string.sub(box.Text, cursor - 1, cursor - 1) == " " then
+					setText(string.sub(box.Text, 1, cursor - 2) .. string.sub(box.Text, cursor))
+					box.CursorPosition = cursor - 1
+				end
+				suggest(true)
+			end)
+		end
+	end)
+
+	return container, box, {
+		IsSuggesting = function(): boolean
+			return suggestions ~= nil
+		end,
+	}
+end

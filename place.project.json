@@ -1,0 +1,11 @@
+{
+	"name": "NewDex Test Place",
+	"tree": {
+		"$className": "DataModel",
+		"ServerScriptService": {
+			"NewDex": {
+				"$path": "src"
+			}
+		}
+	}
+}

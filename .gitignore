@@ -1,0 +1,7 @@
+/roblox.yml
+/*.rbxm
+/*.rbxmx
+/*.rbxl
+/*.rbxlx
+/sourcemap.json
+*.tmp

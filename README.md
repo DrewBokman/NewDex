@@ -1,0 +1,106 @@
+# NewDex
+
+NewDex is an in-game explorer for Roblox games you develop. It gives an Explorer, Properties
+editor, Console, Model Viewer, **Remote Spy** and **code execution** to the people you choose,
+while the game is running. Its server view also shows what only the server can see.
+
+It is the Dex developed inside the [Adonis](https://github.com/Epix-Incorporated/Adonis) admin
+system, taken out so that it works on its own. It does not need Adonis or any other admin system.
+
+> NewDex is a tool for your own games. It is installed by the game's developer and permission
+> checks run on the server. It is not an exploit, and it can't be injected into games you don't
+> own.
+
+## Features
+
+| | |
+|---|---|
+| **Explorer** | Virtualized tree that stays fast on very large games. Search runs in chunks you can cancel. Has drag-to-reparent, click-to-select in the world, keyboard shortcuts, and insert, group, ungroup and duplicate. |
+| **Server view** | Switch between Client and Server. The server view browses, searches and edits instances that never replicate, such as ServerStorage and ServerScriptService. |
+| **Properties** | Edits every property type, with color, BrickColor and sequence editors, attributes and CollectionService tags. Edits apply to the whole selection. |
+| **Console** | Client and server output, with type filters and search. |
+| **Remote Spy** | Every RemoteEvent call clients send to the server, and every call the server sends to you. Arguments are shown as Luau, with code that makes the same call again. |
+| **Code execution** | Command bar and script editor with highlighting, linting, autocomplete and saved scripts. Runs code on the server or on your client, compiled by [Lumen](https://github.com/DrewBokman/Lumen), so modern Luau works even with `LoadStringEnabled` off. |
+| **Model Viewer** | Shows any model in a viewport you can rotate. |
+| **Ranks** | Decide who gets Dex, the Remote Spy and code execution: by user id, group role, game ownership, Studio, or your own function. |
+
+## Install
+
+1. Get `NewDex.rbxm`: download the `NewDex` artifact of the latest CI run (the repository's
+   Actions tab), or build it yourself (see [Development](#development)).
+2. Put it in **ServerScriptService**.
+3. Open `NewDex > Config` and choose who may use it. With the default config, the game's owner
+   and everyone in Studio play tests can use everything.
+4. Play, then type `/dex` in chat.
+
+See [docs/Setup.md](docs/Setup.md) for every option.
+
+```lua
+-- NewDex > Config (excerpt)
+Users = { [123456789] = 3 },
+Groups = { { GroupId = 1234567, MinRank = 250, Rank = 2 } },
+Features = { Dex = 1, RemoteSpy = 2, CodeExecution = 3 },
+ChatCommands = { "/dex", ";dex" },
+```
+
+Other server scripts can control it, for example to connect it to your own admin system:
+
+```lua
+local NewDex = require(game:GetService("ServerScriptService").NewDex.Api)
+NewDex.SetRank(player, 3)
+NewDex.Give(player)
+```
+
+See [docs/Api.md](docs/Api.md).
+
+## Documentation
+
+- [Setup and configuration](docs/Setup.md)
+- [Server API](docs/Api.md)
+- [Remote Spy](docs/RemoteSpy.md)
+- [Code execution](docs/CodeExecution.md)
+- [Improvements over the old Dex](docs/Improvements.md)
+- [How it works](docs/Architecture.md)
+
+## Development
+
+Tools are pinned in `aftman.toml`: Rojo, Selene and Lune.
+
+```bash
+aftman install
+```
+
+```bash
+rojo build -o NewDex.rbxm default.project.json
+```
+
+```bash
+rojo build -o NewDex.rbxl place.project.json
+```
+
+```bash
+selene generate-roblox-std
+```
+
+```bash
+selene src
+```
+
+```bash
+for test in tests/*.spec.luau; do lune run "$test"; done
+```
+
+`default.project.json` builds the model you install. `place.project.json` builds a test place
+with NewDex in ServerScriptService, which you can also serve with `rojo serve place.project.json`.
+The Lune tests check modules that run outside Roblox: permissions, the Remote Spy formatter and
+queue, code execution with Lumen, Dex's layers, list windowing and the script editor's lexer,
+linter and completion. They don't replace a play test in Studio.
+
+## Credits and license
+
+- Dex by Moon (LorekeeperZinnia). This version keeps the original credits.
+- Adonis contributors, where this Dex was rebuilt: SnowyShiro, karl-police, EasternBloxxer,
+  xs4u, GuestDaProtogen and DrewBokman.
+- [Lumen](https://github.com/DrewBokman/Lumen) compiles and runs code for code execution.
+
+MIT, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

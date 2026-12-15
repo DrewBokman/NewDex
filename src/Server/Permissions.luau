@@ -1,0 +1,119 @@
+--[[
+	Works out players' ranks from the config, and whether a rank allows a feature.
+
+	Kept free of services so it can be tested outside Roblox: the place's details are passed in.
+]]
+
+export type Place = {
+	IsStudio: boolean,
+	CreatorType: string, -- "User" or "Group"
+	CreatorId: number,
+}
+
+local Permissions = {}
+Permissions.__index = Permissions
+
+--- Creates the rank table for a config. place describes where the game runs.
+function Permissions.new(config, place: Place)
+	return setmetatable({
+		_config = config,
+		_place = place,
+		_ranks = {}, -- Player -> number, worked out when they join
+		_overrides = {}, -- Player -> number?, set at run time
+	}, Permissions)
+end
+
+local function higher(current: number?, candidate: any): number?
+	if type(candidate) ~= "number" then
+		return current
+	end
+	return if current == nil or candidate > current then candidate else current
+end
+
+--- Yields for group lookups. Works out the rank the config gives a player.
+function Permissions:Compute(player): number?
+	local config, place = self._config, self._place
+	local rank = higher(nil, config.Users and config.Users[player.UserId])
+
+	if place.IsStudio then
+		rank = higher(rank, config.StudioRank)
+	end
+
+	if place.CreatorType == "User" and player.UserId == place.CreatorId then
+		rank = higher(rank, config.OwnerRank)
+	end
+
+	local groupRanks = {}
+	local function groupRank(groupId: number): number
+		if groupRanks[groupId] == nil then
+			local ok, result = pcall(player.GetRankInGroup, player, groupId)
+			groupRanks[groupId] = if ok and type(result) == "number" then result else 0
+		end
+		return groupRanks[groupId]
+	end
+
+	if place.CreatorType == "Group" and config.OwnerRank ~= nil and groupRank(place.CreatorId) >= 255 then
+		rank = higher(rank, config.OwnerRank)
+	end
+
+	for _, rule in config.Groups or {} do
+		if type(rule) == "table" and type(rule.GroupId) == "number" then
+			if groupRank(rule.GroupId) >= (rule.MinRank or 1) then
+				rank = higher(rank, rule.Rank)
+			end
+		end
+	end
+
+	if type(config.GetRank) == "function" then
+		local ok, result = pcall(config.GetRank, player)
+		if ok then
+			rank = higher(rank, result)
+		else
+			warn(`[NewDex] Config.GetRank failed for {player.Name}: {result}`)
+		end
+	end
+
+	return rank
+end
+
+--- Yields. Stores the player's rank; call when they join.
+function Permissions:Load(player)
+	self._ranks[player] = self:Compute(player)
+end
+
+function Permissions:Forget(player)
+	self._ranks[player] = nil
+	self._overrides[player] = nil
+end
+
+--- Sets a rank that replaces the computed one, or removes it with nil.
+function Permissions:SetOverride(player, rank: number?)
+	self._overrides[player] = rank
+end
+
+--- The player's rank, or nil if they have none.
+function Permissions:GetRank(player): number?
+	local override = self._overrides[player]
+	if override ~= nil then
+		return override
+	end
+	return self._ranks[player]
+end
+
+--- Whether the rank meets the feature's minimum. Unknown and disabled features are refused.
+function Permissions:RankAllows(rank: number?, feature: string): boolean
+	local minimum = self._config.Features and self._config.Features[feature]
+	return rank ~= nil and type(minimum) == "number" and rank >= minimum
+end
+
+function Permissions:Allows(player, feature: string): boolean
+	return self:RankAllows(self:GetRank(player), feature)
+end
+
+--- Whether the feature is turned on for anyone
+function Permissions:IsEnabled(feature: string): boolean
+	local features = self._config.Features
+	return features ~= nil and type(features[feature]) == "number"
+end
+
+return Permissions

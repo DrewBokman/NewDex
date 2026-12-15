@@ -1,0 +1,326 @@
+-- Rows for Explorer. Only expanded instances are listened to, games can be huge.
+
+local Batch = require(script.Parent.Parent.Core.Batch)
+local Signal = require(script.Parent.Parent.Core.Signal)
+local State = require(script.Parent.Parent.Core.State)
+
+local UPDATE_INTERVAL = 0.1
+local SEARCH_UPDATE_INTERVAL = 1
+local EXPAND_LIMIT = 5000
+local SEARCH_CHUNK = 4000
+
+local InstanceTree = {}
+InstanceTree.__index = InstanceTree
+
+local function isBefore(a, b): boolean
+	if a.Order ~= b.Order then
+		return a.Order < b.Order
+	end
+	return a.Name < b.Name
+end
+
+local function readName(instance: Instance): string
+	return instance.Name
+end
+
+--- Returns whether two rows look the same.
+function InstanceTree.isSameRow(a, b): boolean
+	return a.Instance == b.Instance and a.Depth == b.Depth and a.Expanded == b.Expanded
+end
+
+--- Creates the tree of the game. RMD provides the order of classes.
+function InstanceTree.new(scope, settings, rmd)
+	local self = setmetatable({
+		Rows = State.value({}),
+		MaxDepth = State.value(1),
+		Query = State.value(""),
+		Searching = State.value(false),
+		Notice = State.value(""),
+		--- Fired with a row index to scroll to
+		Revealed = Signal.new(),
+		_scope = scope,
+		_settings = settings,
+		_rmd = rmd,
+		_expanded = {}, -- [instance] = scope of its connections
+		_children = {}, -- [expanded instance] = the sort keys of its children, in order
+		_changes = {}, -- [expanded instance] = set of children that came or went since
+		_rowOf = setmetatable({}, { __mode = "k" }), -- Last row of each instance
+		_found = nil, -- [instance] = its children that are, or lead to, search results
+		_collapsed = {}, -- [instance] = true while collapsed in the search results
+		_search = 0,
+		_revealing = nil,
+	}, InstanceTree)
+
+	self._update = Batch(scope, UPDATE_INTERVAL, function()
+		self:_rebuild()
+	end)
+	local searchAgain = Batch(scope, SEARCH_UPDATE_INTERVAL, function()
+		if self._found and settings.Explorer.AutoUpdateSearch then
+			self:_runSearch()
+		end
+	end)
+
+	scope:Add(self.Query:onChange(function()
+		table.clear(self._collapsed)
+		self:_runSearch()
+	end))
+	scope:Connect(game.DescendantAdded, searchAgain)
+	scope:Connect(game.DescendantRemoving, searchAgain)
+	self:SetExpanded(game, true)
+	return self
+end
+
+-- Skips instances we can't access
+function InstanceTree:_entries(instances)
+	local entries = {}
+	for _, instance in instances do
+		local ok, name = pcall(readName, instance)
+		if ok then
+			local class = self._rmd.Classes[instance.ClassName]
+			table.insert(entries, {
+				Instance = instance,
+				Order = class and class.ExplorerOrder or 9999,
+				Name = string.lower(name),
+			})
+		end
+	end
+	if self._settings.Explorer.Sorting then
+		table.sort(entries, isBefore)
+	end
+	return entries
+end
+
+-- Changed children get merged in, sorting thousands of them again is slow
+function InstanceTree:_childrenOf(instance: Instance)
+	if self._found then
+		return self._found[instance] or {}
+	end
+	local children, changes = self._children[instance], self._changes[instance]
+	self._changes[instance] = nil
+	if not children then
+		children = self:_entries(instance:GetChildren())
+	elseif changes then
+		local added = {}
+		for child in changes do
+			if child.Parent == instance then
+				table.insert(added, child)
+			end
+		end
+		local merged, position = {}, 1
+		local newEntries = self:_entries(added)
+		local sorting = self._settings.Explorer.Sorting
+		for _, entry in children do
+			if not changes[entry.Instance] then
+				local new = newEntries[position]
+				while sorting and new and isBefore(new, entry) do
+					table.insert(merged, new)
+					position += 1
+					new = newEntries[position]
+				end
+				table.insert(merged, entry)
+			end
+		end
+		table.move(newEntries, position, #newEntries, #merged + 1, merged)
+		children = merged
+	end
+	self._children[instance] = children
+	return children
+end
+
+function InstanceTree:_rebuild()
+	for instance in self._expanded do
+		if instance ~= game and not instance:IsDescendantOf(game) then
+			self:_forget(instance)
+		end
+	end
+
+	local rows, maxDepth = {}, 1
+	local function visit(instance, depth)
+		maxDepth = math.max(maxDepth, depth)
+		for _, entry in self:_childrenOf(instance) do
+			local child = entry.Instance
+			local isOpen = self:IsExpanded(child)
+			local row = self._rowOf[child]
+			if not row or row.Depth ~= depth or row.Expanded ~= isOpen then
+				row = { Instance = child, Depth = depth, Expanded = isOpen }
+				self._rowOf[child] = row
+			end
+			table.insert(rows, row)
+			if isOpen then
+				visit(child, depth + 1)
+			end
+		end
+	end
+	visit(game, 1)
+
+	self.MaxDepth:set(maxDepth)
+	self.Rows:set(rows)
+
+	local target = self._revealing
+	self._revealing = nil
+	if target then
+		for index, row in rows do
+			if row.Instance == target then
+				self.Revealed:Fire(index)
+				break
+			end
+		end
+	end
+end
+
+function InstanceTree:_forget(instance)
+	local connections = self._expanded[instance]
+	if connections then
+		self._expanded[instance] = nil
+		self._children[instance] = nil
+		self._changes[instance] = nil
+		connections:Destroy()
+	end
+end
+
+-- Spread over several frames. A new search cancels the old one.
+function InstanceTree:_runSearch()
+	self._search += 1
+	local search, query = self._search, string.lower(self.Query:get())
+	if query == "" then
+		self._found = nil
+		self.Searching:set(false)
+		self._update()
+		return
+	end
+
+	self.Searching:set(true)
+	task.spawn(function()
+		local unsorted = {}
+		local included = { [game] = true }
+		for index, instance in game:GetDescendants() do
+			if index % SEARCH_CHUNK == 0 then
+				task.wait()
+				if search ~= self._search or self._scope:IsDestroyed() then
+					return
+				end
+			end
+			local ok, name = pcall(readName, instance)
+			if ok and string.find(string.lower(name), query, 1, true) then
+				local current = instance
+				while current and not included[current] do
+					included[current] = true
+					local parent = current.Parent
+					if parent then
+						unsorted[parent] = unsorted[parent] or {}
+						table.insert(unsorted[parent], current)
+					end
+					current = parent
+				end
+			end
+		end
+
+		local found = {}
+		for parent, children in unsorted do
+			found[parent] = self:_entries(children)
+		end
+		self._found = found
+		self.Searching:set(false)
+		self._update()
+	end)
+end
+
+function InstanceTree:IsExpanded(instance: Instance): boolean
+	if self._found then
+		return self._found[instance] ~= nil and not self._collapsed[instance]
+	end
+	return self._expanded[instance] ~= nil
+end
+
+function InstanceTree:HasChildren(instance: Instance): boolean
+	if self._found then
+		return self._found[instance] ~= nil
+	end
+	return instance:FindFirstChildWhichIsA("Instance") ~= nil
+end
+
+function InstanceTree:SetExpanded(instance: Instance, expanded: boolean)
+	if self._found then
+		self._collapsed[instance] = if expanded then nil else true
+		self._update()
+		return
+	end
+	self:_setExpanded(instance, expanded)
+	self._update()
+end
+
+function InstanceTree:_setExpanded(instance, expanded)
+	if not expanded then
+		self:_forget(instance)
+	elseif not self._expanded[instance] then
+		local connections = self._scope:Child()
+		local function changed(child)
+			local changes = self._changes[instance] or {}
+			changes[child] = true
+			self._changes[instance] = changes
+			self._update()
+		end
+		connections:Connect(instance.ChildAdded, changed)
+		connections:Connect(instance.ChildRemoved, changed)
+		self._expanded[instance] = connections
+	end
+end
+
+function InstanceTree:SetAllExpanded(instances: { Instance }, expanded: boolean)
+	for _, root in instances do
+		local descendants = root:GetDescendants()
+		table.insert(descendants, root)
+		for index, instance in descendants do
+			if expanded and index > EXPAND_LIMIT and instance ~= root then
+				continue
+			elseif self._found then
+				self._collapsed[instance] = if expanded then nil else true
+			elseif not expanded or instance:FindFirstChildWhichIsA("Instance") then
+				self:_setExpanded(instance, expanded)
+			end
+		end
+	end
+	self._update()
+end
+
+--- Expands the ancestors of an instance and scrolls to it.
+function InstanceTree:Reveal(instance: Instance)
+	local parent = instance.Parent
+	while parent and parent ~= game do
+		if self._found then
+			self._collapsed[parent] = nil
+		else
+			self:_setExpanded(parent, true)
+		end
+		parent = parent.Parent
+	end
+	self._revealing = instance
+	self._update()
+end
+
+function InstanceTree:ClearSearchAndReveal(instance: Instance)
+	self.Query:set("")
+	self:Reveal(instance)
+end
+
+function InstanceTree:IsDisabled(instance: Instance): boolean
+	return instance:IsA("BaseScript") and not instance.Enabled
+end
+
+--- Runs callback when the row needs to update
+function InstanceTree:Watch(scope, instance: Instance, callback)
+	scope:Connect(instance:GetPropertyChangedSignal("Name"), callback)
+	scope:Connect(instance.ChildAdded, callback)
+	scope:Connect(instance.ChildRemoved, callback)
+	if instance:IsA("BaseScript") then
+		scope:Connect(instance:GetPropertyChangedSignal("Enabled"), callback)
+	end
+end
+
+--- Used when a setting changes
+function InstanceTree:Refresh()
+	table.clear(self._children)
+	self._update()
+end
+
+return InstanceTree

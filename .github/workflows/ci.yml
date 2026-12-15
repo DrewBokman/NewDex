@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ok-nick/setup-aftman@v0.4.2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate Roblox standard library
+        run: selene generate-roblox-std
+
+      - name: Lint
+        run: selene src
+
+      - name: Test
+        run: |
+          for test in tests/*.spec.luau; do
+            echo "::group::$test"
+            lune run "$test"
+            echo "::endgroup::"
+          done
+
+      - name: Build
+        run: |
+          rojo build -o NewDex.rbxm default.project.json
+          rojo build -o NewDex.rbxl place.project.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NewDex
+          path: |
+            NewDex.rbxm
+            NewDex.rbxl
