@@ -11,6 +11,10 @@ return function(scope, button: GuiButton, options)
 	local hover = Theme.color(options.Hover or "Hover")
 	local press = Theme.color(options.Press or "Press")
 
+	-- The color name goal() picks, for its Glass transparency
+	local function goalName(): string?
+		return (pressed:get() and (options.Press or "Press")) or (hovered:get() and (options.Hover or "Hover")) or options.Base
+	end
 	local function goal()
 		local color = (pressed:get() and press) or (hovered:get() and hover) or base
 		return color and color:get()
@@ -24,13 +28,13 @@ return function(scope, button: GuiButton, options)
 		if button.BackgroundTransparency >= 1 then
 			button.BackgroundColor3 = color -- Don't fade from the old color
 		end
-		Motion.to(button, Motion.Fast, { BackgroundColor3 = color, BackgroundTransparency = 0 }, nil, "Background")
+		Motion.to(button, Motion.Fast, { BackgroundColor3 = color, BackgroundTransparency = Theme.transparency(goalName()) }, nil, "Background")
 	end
 	local function show()
 		local color = goal()
 		Motion.set(button, {
 			BackgroundColor3 = color or hover:get(),
-			BackgroundTransparency = if color then 0 else 1,
+			BackgroundTransparency = if color then Theme.transparency(goalName()) else 1,
 		}, "Background")
 	end
 

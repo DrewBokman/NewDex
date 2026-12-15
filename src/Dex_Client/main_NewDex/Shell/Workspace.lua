@@ -342,6 +342,7 @@ function Workspace:AddWindow(options)
 			end,
 		},
 	})
+	Theme.glass(scope, window.Frame, "Surface")
 	window.Scale = New(scope, "UIScale", { Parent = window.Frame })
 	local corner = New(scope, "UICorner", { Parent = window.Frame })
 	New(scope, "UIStroke", { Color = Theme.color("Border"), Parent = window.Frame })

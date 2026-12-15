@@ -139,6 +139,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 		Parent = blocker,
 	})
 	Corner(scope, panel, "Large", "Border")
+	Theme.glass(scope, panel, "SurfaceRaised")
 	-- Grows away from where it was opened
 	local opensUp = y < options.Position.Y - 4
 	Motion.set(panel, { Position = UDim2.fromOffset(x, y + (if opensUp then 8 else -8)) })

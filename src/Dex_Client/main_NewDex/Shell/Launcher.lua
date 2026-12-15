@@ -32,6 +32,7 @@ return function(scope, gui: ScreenGui, options)
 	})
 	Corner(scope, button, "Full", "Border")
 	Interaction(scope, button, { Base = "SurfaceRaised" })
+	Theme.glass(scope, button, "SurfaceRaised")
 
 	local panel = New(scope, "Frame", {
 		Active = true,
@@ -53,6 +54,7 @@ return function(scope, gui: ScreenGui, options)
 		}),
 	})
 	Corner(scope, panel, "Large", "Border")
+	Theme.glass(scope, panel, "SurfaceRaised")
 	local scale = New(scope, "UIScale", { Parent = panel })
 	local shown, hidden = UDim2.new(0.5, 0, 0, 42), UDim2.new(0.5, 0, 0, 34)
 	scope:Add(open:onChange(function(isOpen)
@@ -116,7 +118,7 @@ return function(scope, gui: ScreenGui, options)
 		}),
 	})
 	row("Theme", Theme.Mode, "Text", function()
-		Theme.Mode:set(if Theme.Mode:get() == "Dark" then "Light" else "Dark")
+		Theme.Mode:set(Theme.nextMode())
 	end)
 	local motionText = State.computed(scope, { Motion.Enabled }, function(enabled)
 		return if enabled then "On" else "Off"

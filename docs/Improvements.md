@@ -82,6 +82,9 @@ else only the server has, with limits so one request can't stall the server.
 - **Code execution**: see [CodeExecution.md](CodeExecution.md).
 - **Launcher** listing every window, with Unload Dex.
 - **Windows** dock left or right, snap to edges, float and resize.
+- **Glass theme:** the dark colors on see-through windows, menus and dialogs, with Roblox's
+  `UIBlur` blurring the game behind them. Switch with Settings → Theme or the Dex menu. On a
+  client without `UIBlur`, the panels stay almost opaque so text is still readable.
 
 ## Taken out of Adonis
 
@@ -93,7 +96,7 @@ else only the server has, with limits so one request can't stall the server.
 
 ## Removed or not carried over
 
-- Per-color theme editing. NewDex has Dark and Light modes.
+- Per-color theme editing. NewDex has Dark, Light and Glass modes.
 - "View Description" (class summaries from the embedded metadata).
 - "Call Function" in the server view, and the server's `callfunction` and `callremote`. This is
   deliberate, see [Security](#security).

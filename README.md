@@ -24,6 +24,7 @@ system, taken out so that it works on its own. It does not need Adonis or any ot
 | **Remote Spy** | Every RemoteEvent call clients send to the server, and every call the server sends to you. Arguments are shown as Luau, with code that makes the same call again. |
 | **Code execution** | Command bar and script editor with highlighting, linting, autocomplete and saved scripts. Runs code on the server or on your client, compiled by [Lumen](https://github.com/DrewBokman/Lumen), so modern Luau works even with `LoadStringEnabled` off. |
 | **Model Viewer** | Shows any model in a viewport you can rotate. |
+| **Themes** | Dark, Light, and Glass: see-through panels that blur the game behind them with Roblox's `UIBlur`. Switch in Settings or the Dex menu. |
 | **Ranks** | Decide who gets Dex, the Remote Spy and code execution: by user id, group role, game ownership, Studio, or your own function. |
 
 ## Screenshots

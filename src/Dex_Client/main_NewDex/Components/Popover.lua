@@ -23,6 +23,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		Parent = blocker,
 	})
 	Corner(scope, panel, "Large", "Border")
+	Theme.glass(scope, panel, "Surface")
 	local scale = New(scope, "UIScale", { Parent = panel })
 	Motion.popIn(scale)
 

@@ -84,7 +84,7 @@ return function(scope, content: Frame, context)
 
 	heading("Appearance")
 	SegmentedControl(scope, {
-		Choices = { "Dark", "Light" },
+		Choices = Theme.Modes,
 		Value = Theme.Mode,
 		OnSelected = function(mode)
 			Theme.Mode:set(mode)
@@ -92,7 +92,7 @@ return function(scope, content: Frame, context)
 		Props = {
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.fromScale(1, 0.5),
-			Size = UDim2.fromOffset(130, 26),
+			Size = UDim2.fromOffset(190, 26),
 			Parent = setting("Theme"),
 		},
 	})

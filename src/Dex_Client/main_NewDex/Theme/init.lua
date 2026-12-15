@@ -1,5 +1,7 @@
 -- The active theme. Theme.color returns a state, so bound properties follow mode changes automatically.
+-- Glass is the dark palette on see-through panels, with Roblox's UIBlur blurring the game behind them.
 
+local New = require(script.Parent.Core.New)
 local State = require(script.Parent.Core.State)
 
 local rgb = Color3.fromRGB
@@ -30,6 +32,31 @@ local COLORS = {
 		CodeNumber = rgb(255, 198, 0),
 		CodeComment = rgb(120, 126, 142),
 	},
+	Glass = {
+		Surface = rgb(16, 20, 30),
+		SurfaceRaised = rgb(26, 31, 44),
+		Field = rgb(8, 10, 16),
+		Hover = rgb(60, 70, 96),
+		Press = rgb(74, 86, 116),
+		Selected = rgb(56, 88, 160),
+		Border = rgb(98, 112, 146),
+		BorderSubtle = rgb(58, 66, 88),
+		Accent = rgb(120, 162, 255),
+		OnAccent = rgb(255, 255, 255),
+		Text = rgb(240, 243, 250),
+		TextMuted = rgb(176, 184, 204),
+		TextDisabled = rgb(122, 130, 150),
+		Danger = rgb(255, 112, 112),
+		IconTint = rgb(255, 255, 255),
+		Info = rgb(130, 196, 255),
+		Warning = rgb(255, 186, 104),
+		CodeKeyword = rgb(248, 109, 124),
+		CodeGlobal = rgb(132, 214, 247),
+		CodeCall = rgb(253, 251, 172),
+		CodeString = rgb(173, 241, 149),
+		CodeNumber = rgb(255, 198, 0),
+		CodeComment = rgb(130, 138, 158),
+	},
 	Light = {
 		Surface = rgb(250, 251, 253),
 		SurfaceRaised = rgb(255, 255, 255),
@@ -57,8 +84,22 @@ local COLORS = {
 	},
 }
 
+-- UIBlur is new and may not exist on every client: without it, Glass panels are nearly opaque
+-- so text stays readable over the game.
+local BLUR_CLASS = "UIBlur"
+local blurSupported = pcall(function()
+	Instance.new(BLUR_CLASS):Destroy()
+end)
+
+-- How see-through each color is as a background in Glass (0 is opaque). Colors not listed are opaque.
+local GLASS_FILL = if blurSupported
+	then { Surface = 0.3, SurfaceRaised = 0.2, Field = 0.35, Hover = 0.35, Press = 0.25 }
+	else { Surface = 0.06, SurfaceRaised = 0.04 }
+
 local Theme = {
 	Mode = State.value("Dark"),
+	Modes = { "Dark", "Light", "Glass" },
+	BlurSupported = blurSupported,
 	Font = Enum.Font.BuilderSans,
 	FontBold = Enum.Font.BuilderSansBold,
 	Text = { Small = 13, Body = 14, Title = 15, Display = 28 },
@@ -79,6 +120,34 @@ end)
 --- Returns a State, errors if the color doesn't exist
 function Theme.color(name: string)
 	return colors[name] or error(`Unknown theme color {name}`, 2)
+end
+
+--- The background transparency for a color in the current mode: 0 except in Glass
+function Theme.transparency(name: string?): number
+	return if Theme.Mode:get() == "Glass" and name then GLASS_FILL[name] or 0 else 0
+end
+
+--- The next mode after the current one, for a control that cycles through them
+function Theme.nextMode(): string
+	local index = table.find(Theme.Modes, Theme.Mode:get()) or 0
+	return Theme.Modes[index % #Theme.Modes + 1]
+end
+
+--- Makes a panel's background follow the mode: see-through with a UIBlur behind it in Glass,
+--- opaque otherwise. color is the panel's background color name ("Surface" or "SurfaceRaised").
+function Theme.glass(scope, panel: GuiObject, color: string)
+	scope:Add(Theme.Mode:observe(function()
+		panel.BackgroundTransparency = Theme.transparency(color)
+	end))
+	if blurSupported then
+		New(scope, BLUR_CLASS, {
+			Enabled = State.computed(scope, { Theme.Mode }, function(mode)
+				return mode == "Glass"
+			end),
+			Strength = (Enum :: any).UIBlurStrength.Heavy,
+			Parent = panel,
+		})
+	end
 end
 
 return Theme
