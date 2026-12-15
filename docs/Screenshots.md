@@ -20,6 +20,15 @@ Client and server output with type filters, search and a command bar with Luau h
 
 ![Console](assets/screenshots/console.png){ .nd-shot loading=lazy }
 
+## Remote Spy
+
+Calls to and from the server, with each call's arguments and code that makes it again.
+
+![Remote Spy](assets/screenshots/remote-spy.png){ .nd-shot loading=lazy }
+
+!!! note
+    A mockup drawn from the window's layout, over a real screenshot. The calls are example data.
+
 ## Model Viewer
 
 Any model in a viewport you can rotate and zoom.

@@ -4,6 +4,10 @@ The Remote Spy lists the remote calls in your game while you play. Each call sho
 direction, remote, player and arguments. Selecting a call shows its arguments as Luau and the code
 that makes the same call again, which you can select and copy. It needs the `RemoteSpy` feature.
 
+![The Remote Spy window: the call list, with the selected call's arguments and code below](assets/screenshots/remote-spy.png){ .nd-shot }
+
+<small>A mockup drawn from the window's layout; the calls are example data.</small>
+
 ## What it records
 
 | Call | Recorded? |
