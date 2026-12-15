@@ -1,0 +1,83 @@
+site_name: NewDex
+site_description: An in-game explorer, Remote Spy and code runner for Roblox games you develop.
+site_url: https://drewbokman.github.io/NewDex/
+repo_url: https://github.com/DrewBokman/NewDex
+repo_name: DrewBokman/NewDex
+edit_uri: edit/main/docs/
+copyright: MIT licensed. Dex by Moon (LorekeeperZinnia), rebuilt in Adonis.
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  icon:
+    repo: fontawesome/brands/github
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+
+extra_css:
+  - stylesheets/extra.css
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install and configure: Setup.md
+      - Portable Dex: Portable.md
+  - Features:
+      - Remote Spy: RemoteSpy.md
+      - Code execution: CodeExecution.md
+  - Reference:
+      - Server API: Api.md
+      - How it works: Architecture.md
+  - Improvements over the old Dex: Improvements.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/DrewBokman/NewDex

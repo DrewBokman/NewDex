@@ -1,0 +1,113 @@
+/* Colors from Dex's own theme */
+:root,
+[data-md-color-scheme="default"] {
+	--md-primary-fg-color: #3f6fe0;
+	--md-primary-fg-color--light: #5c8cff;
+	--md-primary-fg-color--dark: #2c55b8;
+	--md-accent-fg-color: #5c8cff;
+	--nd-card-bg: #ffffff;
+	--nd-glow: rgba(92, 140, 255, 0.18);
+}
+
+[data-md-color-scheme="slate"] {
+	--md-primary-fg-color: #181a1f;
+	--md-primary-fg-color--light: #202229;
+	--md-primary-fg-color--dark: #0f1014;
+	--md-accent-fg-color: #5c8cff;
+	--md-default-bg-color: #14161a;
+	--md-default-fg-color--light: #a0a6b6;
+	--md-code-bg-color: #0f1014;
+	--md-typeset-a-color: #7aa2ff;
+	--nd-card-bg: #1c1e24;
+	--nd-glow: rgba(92, 140, 255, 0.22);
+}
+
+/* Landing page */
+.nd-hero {
+	text-align: center;
+	padding: 3.5rem 1rem 2.5rem;
+	margin: -1.2rem -0.8rem 2rem;
+	border-radius: 0 0 1.2rem 1.2rem;
+	background:
+		radial-gradient(60% 80% at 50% 0%, var(--nd-glow), transparent 70%);
+}
+
+.nd-hero__logo {
+	width: 88px;
+	height: 88px;
+	filter: drop-shadow(0 10px 28px rgba(92, 140, 255, 0.45));
+}
+
+.md-typeset .nd-hero h1 {
+	font-size: 3.2rem;
+	font-weight: 800;
+	letter-spacing: -0.03em;
+	margin: 1rem 0 0.4rem;
+	color: var(--md-default-fg-color);
+}
+
+.nd-hero__tagline {
+	max-width: 38rem;
+	margin: 0 auto 1.6rem !important;
+	font-size: 1.05rem;
+	color: var(--md-default-fg-color--light);
+}
+
+.nd-hero .md-button {
+	margin: 0.25rem;
+	border-radius: 0.6rem;
+}
+
+/* Feature cards */
+.md-typeset .nd-cards > ul > li {
+	background: var(--nd-card-bg);
+	border-radius: 0.8rem;
+	transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.md-typeset .nd-cards > ul > li:hover {
+	transform: translateY(-2px);
+	border-color: var(--md-accent-fg-color);
+	box-shadow: 0 8px 24px var(--nd-glow);
+}
+
+.md-typeset .nd-cards .lg {
+	color: var(--md-accent-fg-color);
+	font-size: 1.6em;
+	vertical-align: middle;
+	margin-right: 0.3rem;
+}
+
+/* Tables and code read a little softer */
+.md-typeset table:not([class]) {
+	border-radius: 0.6rem;
+	overflow: hidden;
+	font-size: 0.72rem;
+}
+
+.md-typeset pre > code {
+	border-radius: 0.6rem;
+}
+
+/* Buttons use the accent in both modes; the dark header color would hide them */
+.md-typeset .md-button {
+	color: var(--md-accent-fg-color);
+	border-color: var(--md-accent-fg-color);
+}
+
+.md-typeset .md-button--primary,
+.md-typeset .md-button:hover,
+.md-typeset .md-button:focus {
+	color: #fff;
+	background-color: var(--md-accent-fg-color);
+	border-color: var(--md-accent-fg-color);
+}
+
+.md-typeset .md-button--primary:hover {
+	background-color: #4a7af0;
+	border-color: #4a7af0;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .nd-hero h1 {
+	color: #f2f4f8;
+}

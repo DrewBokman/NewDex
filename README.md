@@ -61,6 +61,9 @@ edits don't replicate. See [docs/Portable.md](docs/Portable.md).
 
 ## Documentation
 
+The documentation is published at **https://drewbokman.github.io/NewDex/**. Its sources are in
+[`docs/`](docs).
+
 - [Setup and configuration](docs/Setup.md)
 - [Server API](docs/Api.md)
 - [Portable Dex](docs/Portable.md)

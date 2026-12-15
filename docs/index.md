@@ -1,0 +1,134 @@
+---
+hide:
+  - navigation
+  - toc
+---
+
+<div class="nd-hero" markdown>
+
+<img src="assets/logo.svg" class="nd-hero__logo" alt="">
+
+# NewDex
+
+<p class="nd-hero__tagline">An in-game explorer for Roblox games you develop. Browse and edit the
+client <em>and</em> the server, watch remote traffic, and run code while you play.</p>
+
+[Get started](Setup.md){ .md-button .md-button--primary }
+[Portable Dex](Portable.md){ .md-button }
+[GitHub](https://github.com/DrewBokman/NewDex){ .md-button }
+
+</div>
+
+<div class="grid cards nd-cards" markdown>
+
+-   :material-file-tree:{ .lg } **Explorer**
+
+    ---
+
+    A virtualized tree that stays fast on very large games. It has cancellable search,
+    drag to reparent, click to select in the world, and keyboard shortcuts.
+
+-   :material-server:{ .lg } **Server view**
+
+    ---
+
+    Switch the explorer to **Server** to browse, search and edit ServerStorage,
+    ServerScriptService and anything else that never replicates.
+
+-   :material-tune-variant:{ .lg } **Properties**
+
+    ---
+
+    Edits every property type, with color, BrickColor and sequence editors, attributes and
+    CollectionService tags. Edits apply to the whole selection.
+
+-   :material-access-point-network:{ .lg } **Remote Spy**
+
+    ---
+
+    Shows remote calls in both directions, with arguments written as Luau and code that makes
+    the same call again. Rate-limited, and it only listens while you watch.
+
+    [:octicons-arrow-right-24: Remote Spy](RemoteSpy.md)
+
+-   :material-code-braces:{ .lg } **Code execution**
+
+    ---
+
+    A command bar and script editor with highlighting, linting and autocomplete. Code runs on
+    the server or your client, compiled by Lumen, so modern Luau works without `LoadStringEnabled`.
+
+    [:octicons-arrow-right-24: Code execution](CodeExecution.md)
+
+-   :material-shield-account:{ .lg } **Ranks**
+
+    ---
+
+    Choose who gets Dex, the Remote Spy and code execution: by user id, group role, game
+    ownership, Studio, or your own admin system through the API.
+
+    [:octicons-arrow-right-24: Configuration](Setup.md#ranks)
+
+</div>
+
+## Install in a minute
+
+=== "NewDex"
+
+    1. Download `NewDex.rbxm` from the latest
+       [CI run](https://github.com/DrewBokman/NewDex/actions/workflows/ci.yml) (artifact
+       **NewDex**), or build it with `rojo build -o NewDex.rbxm default.project.json`.
+    2. Put it in **ServerScriptService**.
+    3. Open `NewDex > Config` and choose who may use it. With the default config, the game's
+       owner and everyone in Studio play tests can use everything.
+    4. Play and type `/dex` in chat.
+
+    ```lua title="NewDex > Config"
+    Users = { [123456789] = 3 },
+    Groups = { { GroupId = 1234567, MinRank = 250, Rank = 2 } },
+    Features = { Dex = 1, RemoteSpy = 2, CodeExecution = 3 },
+    ```
+
+=== "Portable"
+
+    1. Download `NewDexPortable.rbxm` from the same CI run, or build it with
+       `rojo build -o NewDexPortable.rbxm portable.project.json`.
+    2. Put it in **StarterGui**. There's nothing to configure.
+    3. Play. Dex opens for every player, and everything stays on their own client.
+
+    !!! tip
+        Set the `OnlyInStudio` attribute on the ScreenGui if it should never run in live servers.
+
+=== "From your admin system"
+
+    ```lua
+    local NewDex = require(game:GetService("ServerScriptService").NewDex.Api)
+
+    YourAdmin.RankChanged:Connect(function(player, level)
+    	NewDex.SetRank(player, if level >= 300 then 3 elseif level >= 100 then 1 else nil)
+    end)
+
+    NewDex.Give(player)
+    ```
+
+## NewDex or Portable?
+
+| | NewDex | Portable |
+|---|---|---|
+| Goes in | ServerScriptService | StarterGui |
+| Who gets it | Players with a rank | Every player |
+| Edits | On the server, replicated to everyone | On the player's own client |
+| Server view and server console | :material-check: | :material-close: |
+| Remote Spy | Both directions | Calls to this client |
+| Code execution | Server or client | Client |
+
+!!! note "A tool for your own games"
+    NewDex is installed by a game's developer, and its permission checks run on the server.
+    It is not an exploit, and it can't be injected into games you don't own.
+
+## Credits
+
+Dex was made by **Moon (LorekeeperZinnia)**. It was rebuilt inside
+[Adonis](https://github.com/Epix-Incorporated/Adonis) by SnowyShiro, karl-police,
+EasternBloxxer, xs4u, GuestDaProtogen and DrewBokman. Code execution uses
+[Lumen](https://github.com/DrewBokman/Lumen). MIT licensed.
