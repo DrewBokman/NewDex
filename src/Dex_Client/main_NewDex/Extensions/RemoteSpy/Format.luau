@@ -30,6 +30,12 @@ local function option(options: Options?, name: string): number
 	return if type(value) == "number" then value else (DEFAULTS :: any)[name]
 end
 
+--- A block comment holding text from anywhere. The text can't end the comment or the line.
+local function comment(text: string): string
+	local safe = string.gsub(string.gsub(text, "[%c]", " "), "%]=*%]", "] ]")
+	return `--[[ {safe} ]]`
+end
+
 local function isIdentifier(text: string): boolean
 	return string.match(text, "^[%a_][%w_]*$") ~= nil and not KEYWORDS[text]
 end
@@ -81,7 +87,7 @@ function Format.path(instance: Instance): string
 		table.insert(names, 1, "game")
 		return table.concat(names)
 	end
-	return `nil --[[ {instance.ClassName} {Format.string(instance.Name)}, not in the game ]]`
+	return `nil {comment(`{instance.ClassName} {Format.string(instance.Name)}, not in the game`)}`
 end
 
 local function vector(constructor: string, ...: number): string
@@ -104,15 +110,23 @@ local function formatTable(value, depth: number, options: Options?, seen): strin
 
 	local limit, count, parts = option(options, "MaxEntries"), 0, {}
 	local length = rawlen(value)
+	-- The array part in order, nil included, so positions stay the same
+	for index = 1, length do
+		count += 1
+		if count <= limit then
+			table.insert(parts, formatValue(rawget(value, index), depth + 1, options, seen))
+		end
+	end
 	for key, item in value do
+		if type(key) == "number" and key >= 1 and key <= length and key == math.floor(key) then
+			continue
+		end
 		count += 1
 		if count > limit then
 			continue
 		end
 		local text = formatValue(item, depth + 1, options, seen)
-		if type(key) == "number" and key >= 1 and key <= length and key == math.floor(key) then
-			table.insert(parts, text)
-		elseif type(key) == "string" and isIdentifier(key) then
+		if type(key) == "string" and isIdentifier(key) then
 			table.insert(parts, `{key} = {text}`)
 		else
 			table.insert(parts, `[{formatValue(key, depth + 1, options, seen)}] = {text}`)
@@ -170,13 +184,13 @@ function formatValue(value: any, depth: number, options: Options?, seen): string
 	elseif kind == "DateTime" then
 		return `DateTime.fromUnixTimestampMillis({value.UnixTimestampMillis})`
 	end
-	return `nil --[[ {kind}: {tostring(value)} ]]`
+	return `nil {comment(`{kind}: {tostring(value)}`)}`
 end
 
 --- Any value as Luau source. Values that can't be written as code become a commented nil.
 function Format.value(value: any, options: Options?): string
 	local ok, text = pcall(formatValue, value, 0, options, {})
-	return if ok then text else `nil --[[ couldn't show this: {tostring(text)} ]]`
+	return if ok then text else `nil {comment(`couldn't show this: {tostring(text)}`)}`
 end
 
 --- Each of the first count arguments as source

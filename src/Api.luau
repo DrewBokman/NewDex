@@ -79,6 +79,9 @@ Api.RemoteSpy = RemoteSpy.new({
 	Format = require(extensions.RemoteSpy.Format),
 	Excluded = { [remotes.Event] = true, [remotes.Log] = true, [remotes.Spy] = true },
 	Event = remotes.Spy,
+	CanWatch = function(player)
+		return sessions[player] ~= nil and not sessions[player].Revoked and Api.Permissions:Allows(player, "RemoteSpy")
+	end,
 })
 
 local codeExecution = nil
@@ -112,7 +115,29 @@ function Api.Allows(player: Player, feature: string): boolean
 	return Api.Permissions:Allows(player, feature)
 end
 
---- Takes Dex away: it closes, and its requests are refused until they're given it again.
+-- Every copy of Dex the player has, including empty ones left by copies that unloaded
+local function findGuis(player: Player): { Instance }
+	local found = {}
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	for _, child in if playerGui then playerGui:GetChildren() else {} do
+		if child.Name == "Dex_Client" then
+			table.insert(found, child)
+		end
+	end
+	return found
+end
+
+local function destroyLater(guis: { Instance })
+	-- Long enough for the client to unload first, it can't once its script is gone
+	task.delay(5, function()
+		for _, gui in guis do
+			gui:Destroy()
+		end
+	end)
+end
+
+--- Takes Dex away: the client is told to close it, and its requests are refused until they're
+--- given it again.
 function Api.Revoke(player: Player)
 	local session = sessions[player]
 	if session then
@@ -120,11 +145,10 @@ function Api.Revoke(player: Player)
 	end
 	ServerContext.remove(player)
 	Api.RemoteSpy:Unwatch(player)
-	local playerGui = player:FindFirstChildOfClass("PlayerGui")
-	local gui = playerGui and playerGui:FindFirstChild("Dex_Client")
-	if gui then
-		gui:Destroy()
+	if player.Parent == Players then
+		remotes.Log:FireClient(player, { Close = true })
 	end
+	destroyLater(findGuis(player))
 end
 
 --- Replaces the rank the config gives a player. nil goes back to the config's rank.
@@ -135,6 +159,8 @@ function Api.SetRank(player: Player, rank: number?)
 	local newRank = Api.Permissions:GetRank(player)
 	if session and (not Api.Permissions:Allows(player, "Dex") or newRank == nil or newRank < session.Rank) then
 		Api.Revoke(player)
+	elseif not Api.Permissions:Allows(player, "RemoteSpy") then
+		Api.RemoteSpy:Unwatch(player)
 	end
 end
 
@@ -144,8 +170,11 @@ function Api.Give(player: Player): boolean
 		return false
 	end
 	ServerContext.remove(player)
+	Api.RemoteSpy:Unwatch(player)
 	sessions[player] = { Clipboard = {}, Rank = Api.Permissions:GetRank(player) }
 
+	-- The old copy unloads itself when the new one arrives
+	local old = findGuis(player)
 	local gui = template:Clone()
 	local main = gui.main_NewDex
 	-- Only what they can use, the client can read everything it's given
@@ -158,15 +187,27 @@ function Api.Give(player: Player): boolean
 		end
 	end
 	main.Enabled = true
-	gui.Parent = player:WaitForChild("PlayerGui")
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return false
+	end
+	gui.Parent = playerGui
+	destroyLater(old)
 	return true
 end
 
+local lastRefusal = {}
+
+-- Server output goes to every Dex user, so repeated refusals are only warned once in a while
 local function refuse(player: Player, reason: string)
 	if Config.KickUnauthorized then
 		player:Kick("You aren't allowed to use Dex.")
 	end
-	warn(`[NewDex] Refused {player.Name} ({player.UserId}): {reason}`)
+	local now = os.clock()
+	if not lastRefusal[player] or now - lastRefusal[player] > 30 then
+		lastRefusal[player] = now
+		warn(`[NewDex] Refused {player.Name} ({player.UserId}): {reason}`)
+	end
 end
 
 remotes.Event.OnServerInvoke = function(player: Player, action, ...)
@@ -186,8 +227,7 @@ remotes.Event.OnServerInvoke = function(player: Player, action, ...)
 	action = string.lower(action)
 	local run = Api.Actions[action]
 	if not run then
-		refuse(player, `asked for an unknown action: {action}`)
-		error("Unknown action.", 0)
+		error(`Unknown action: {action}`, 0)
 	end
 
 	local args = table.pack(...)
@@ -232,6 +272,11 @@ end
 
 local function onPlayerAdded(player: Player)
 	Api.Permissions:Load(player)
+	-- Loading yields, they may have left already
+	if player.Parent ~= Players then
+		Api.Permissions:Forget(player)
+		return
+	end
 	player.Chatted:Connect(function(message)
 		if commands[string.lower(string.match(message, "^%s*(.-)%s*$") or "")] then
 			onCommand(player)
@@ -251,6 +296,11 @@ function Api.start()
 	end
 	started = true
 
+	for _, old in TextChatService:GetChildren() do
+		if old:IsA("TextChatCommand") and string.match(old.Name, "^NewDex_") then
+			old:Destroy() -- Left over if the script was restarted
+		end
+	end
 	for command in commands do
 		-- Also stops the command from showing in chat when TextChatService is used
 		if string.sub(command, 1, 1) == "/" then
@@ -274,6 +324,7 @@ function Api.start()
 	Players.PlayerRemoving:Connect(function(player)
 		sessions[player] = nil
 		lastCommand[player] = nil
+		lastRefusal[player] = nil
 		ServerContext.remove(player)
 		Api.RemoteSpy:Unwatch(player)
 		Api.Permissions:Forget(player)

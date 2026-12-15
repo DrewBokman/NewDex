@@ -30,6 +30,7 @@ Each run gets its own globals: assigning a global doesn't change NewDex or other
 - The server checks the `CodeExecution` rank on every run, syntax check and script save.
 - Before your first run, Dex asks you to confirm. The code is shown in the prompt.
 - With `LogToOutput` on, the server prints the player's name, user id and code for every run.
+  Everyone with Dex can read the server output, so don't run code containing secrets.
 - Code is limited to 100,000 characters. Syntax checks are limited to 30,000 characters, once
   every 0.2 seconds per player.
 

@@ -21,7 +21,8 @@ refused, and optionally kicked.
 - Set `GiveOnJoin = true` to give it to them when they join.
 - Call `Api.Give(player)` from your own scripts.
 
-Opening Dex again restarts it. To close it, use **Unload Dex** in its launcher.
+Opening Dex again restarts it. To close it, use **Unload Dex** in its launcher. When the server
+revokes Dex, it tells the client to close it.
 
 ## Ranks
 
@@ -61,9 +62,9 @@ removed from their copy of Dex, and the server checks the rank again on every re
 |---|---|---|
 | `ChatCommands` | `{ "/dex", ";dex" }` | Chat messages that open Dex. Commands starting with `/` are also registered as TextChatCommands, so they don't show in chat. |
 | `GiveOnJoin` | `false` | Give Dex to players who can use it when they join. |
-| `KickUnauthorized` | `false` | Kick players who use the remotes without being given Dex. They're always refused. |
+| `KickUnauthorized` | `false` | Kick players who use the remotes without being given Dex. They're always refused, and a warning is printed at most every 30 seconds per player. |
 | `CodeExecution.ServerCompiler` | `"Auto"` | `"Auto"` uses Roblox's `loadstring` if `LoadStringEnabled` is on, and Lumen otherwise. `"Native"` or `"Bundled"` forces one. |
-| `CodeExecution.LogToOutput` | `true` | Print who ran which code to the server output. |
+| `CodeExecution.LogToOutput` | `true` | Print who ran which code to the server output. Everyone with Dex sees the server output in the Console, so lower ranks see the code higher ranks run. |
 | `RemoteSpy.IgnoredNames` | `{}` | Remote names that are never recorded. |
 | `RemoteSpy.MaxCallsPerSecond` | `120` | Calls sent to each watcher per second. Calls over the limit are counted and shown as dropped. |
 | `RemoteSpy.MaxDepth`, `MaxEntries` | `3`, `40` | How much of a table argument is shown. |

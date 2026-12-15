@@ -43,12 +43,14 @@ scope. Long lists use `VirtualList`, which only creates rows for the visible par
 The client calls `NewDex_Event` (a RemoteFunction) as `(action, ...)`. The server:
 
 1. Refuses players it never gave Dex to, and kicks them if `KickUnauthorized` is on.
+   Unknown actions are refused without a kick.
 2. Revokes Dex if the player's rank went down since they got it.
 3. Looks up the action in `Api.Actions`, by its lowercase name.
 4. Turns `{ DexRef = id }` arguments into the server instances they name, and turns instances
    in the result back into ids (`ServerContext.decode` and `encode`).
 
-`NewDex_LogEvent` streams server output to players with Dex, and the console fetches the last
+`NewDex_LogEvent` streams server output to players with Dex, and tells a client to close Dex
+when it's revoked, and the console fetches the last
 500 lines when it opens. `NewDex_SpyEvent` carries Remote Spy batches.
 
 ## Server view

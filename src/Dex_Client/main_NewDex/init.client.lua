@@ -67,6 +67,18 @@ scope:Connect(playerGui.ChildAdded, function(child)
 	end
 end)
 
+-- The server closes Dex when it's taken away
+task.spawn(function()
+	local event = game:GetService("ReplicatedStorage"):WaitForChild("NewDex_LogEvent") :: RemoteEvent
+	if not scope:IsDestroyed() then
+		scope:Connect(event.OnClientEvent, function(message)
+			if type(message) == "table" and message.Close == true then
+				unload()
+			end
+		end)
+	end
+end)
+
 local loadingScope = scope:Child()
 local setProgress, closeLoading = LoadingScreen(loadingScope, playerGui, VERSION)
 

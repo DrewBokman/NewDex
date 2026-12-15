@@ -21,7 +21,7 @@ why the spy records what it can by itself and lets the game report the rest.
 ## Using it
 
 - **Record** turns recording on and off. Recording only runs while the window is open.
-- **All / To server / To client** filters calls by direction. **Mine** shows only calls you sent.
+- **All / To server / To client** filters calls by direction. **Mine** hides calls other players sent to the server.
 - **Filter by remote** matches the remote's path.
 - Right-click a call to **show only this remote**, to **ignore this remote**, or to stop ignoring
   remotes.
@@ -39,10 +39,16 @@ why the spy records what it can by itself and lets the game report the rest.
   watcher stops, it disconnects again.
 - **Queued events.** Roblox queues the calls to a RemoteEvent that nothing listens to, and hands
   them to the first connection. If a script connects to a remote late, the spy can take that
-  remote's queue. This only happens with the spy open, and only to remotes no script listened to
-  yet.
+  remote's queue: on the server for calls from clients, and on your client for calls to you. This
+  only happens with the spy open, and only to remotes no script listened to yet.
 - Arguments are written as text on the server before they're sent, so instances that only
-  exist on the server still show as paths, and each batch has a bounded size.
+  exist on the server still show as paths. An argument longer than 2,000 characters, or past
+  8,000 characters for the whole call, is replaced by a note. Your client makes the code that
+  repeats a call, so it isn't sent twice. Calls are only written out while a watcher has room
+  for them.
+- Text from a call, such as an instance's name, is never placed so that it could end a comment
+  in the code shown. Copying the code doesn't run anything hidden in an argument.
+- A watcher whose rank no longer allows the Remote Spy stops getting calls.
 - Each watcher gets at most `MaxCallsPerSecond` calls per second, sent every 0.1 seconds. The rest
   are counted as dropped.
 - The window keeps the last 1000 calls.

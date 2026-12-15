@@ -50,6 +50,9 @@ function Logs.new(scope)
 			return
 		end
 		scope:Connect((event :: RemoteEvent).OnClientEvent, function(log)
+			if type(log) ~= "table" or type(log.message) ~= "string" then
+				return -- Not a log, such as the server closing Dex
+			end
 			if loaded then
 				self:_add("Server", log.message, log.messageType, log.timestamp)
 			else

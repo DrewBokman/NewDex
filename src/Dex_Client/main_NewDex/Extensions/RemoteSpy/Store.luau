@@ -53,7 +53,10 @@ function Store.new(scope)
 				return
 			end
 			for _, call in batch.Calls or {} do
-				self:_add(call)
+				if type(call) == "table" and type(call.Remote) == "string" and type(call.Arguments) == "table" then
+					call.Code = Format.call(call.Remote, call.Method, call.Arguments)
+					self:_add(call)
+				end
 			end
 			if type(batch.Dropped) == "number" and batch.Dropped > 0 then
 				self.Dropped:set(self.Dropped:get() + batch.Dropped)
@@ -62,7 +65,7 @@ function Store.new(scope)
 	end)
 	scope:Add(function()
 		if self.Recording:get() then
-			Server.invoke("RemoteSpy", false)
+			task.spawn(Server.invoke, "RemoteSpy", false) -- Don't hold up unloading
 		end
 	end)
 	return self

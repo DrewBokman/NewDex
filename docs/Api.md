@@ -16,13 +16,14 @@ doesn't allow the `Dex` feature. They only get the windows their rank allows.
 
 ### `NewDex.Revoke(player)`
 
-Closes the player's Dex and refuses their requests until they're given it again.
+Tells the player's client to close Dex, removes its GUI a few seconds later, and refuses their
+requests until they're given it again.
 
 ### `NewDex.SetRank(player, rank: number?)`
 
 Replaces the rank the config gives the player, until they leave. `nil` goes back to the config's
 rank. If the new rank is lower than the rank they had when they were given Dex, or no longer
-allows Dex, Dex is revoked.
+allows Dex, Dex is revoked. If it no longer allows the Remote Spy, they stop getting calls.
 
 ```lua
 -- From your own admin system

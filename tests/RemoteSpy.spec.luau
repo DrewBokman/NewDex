@@ -41,6 +41,21 @@ assert(string.find(cut, "95 more", 1, true) and compiles(`return {cut}`), "entri
 local mixed = Format.value({ 1, 2, x = { y = "z" }, [true] = false })
 assert(compiles(`return {mixed}`), `mixed tables compile: {mixed}`)
 assert(Format.value(function() end):match("^nil %-%-%[%[ function"), "functions become commented nil")
+assert(Format.value({ 1, nil, 3 }) == "{ 1, nil, 3 }", "holes keep later positions")
+
+-- Text from a call can't end a comment and add code
+local hostile = setmetatable({}, {
+	__tostring = function()
+		return "x ]], (function() INJECTED = true end)(), --[==[ ]==] \n injected"
+	end,
+})
+local userdata = newproxy(true)
+getmetatable(userdata).__tostring = getmetatable(hostile).__tostring
+local escaped = Format.call("game.Remote", "FireServer", Format.arguments(table.pack(userdata), 1))
+assert(compiles(escaped), `escaped comments compile: {escaped}`)
+local sandbox: any = { game = { Remote = { FireServer = function() end } }, table = table }
+luau.load(escaped, { environment = sandbox })()
+assert(sandbox.INJECTED == nil, "text in comments doesn't run")
 
 -- Calls
 local arguments = Format.arguments(table.pack(1, nil, "x"), 3)
@@ -61,8 +76,12 @@ local RemoteSpy = Helpers.load("src/Server/RemoteSpy.luau", {
 	},
 })
 local sent = {}
+local canWatch = true
 local spy = RemoteSpy.new({
 	Config = { MaxCallsPerSecond = 3, IgnoredNames = { "Noisy" } },
+	CanWatch = function()
+		return canWatch
+	end,
 	Format = {
 		path = function(remote)
 			return `game.{remote.Name}`
@@ -91,7 +110,11 @@ spy:Log({ Name = "Noisy", ClassName = "RemoteEvent" }, "ToServer", "FireServer",
 assert(#spy._watchers[watcher].Queue == 5, "ignored names aren't queued")
 local first = spy._watchers[watcher].Queue[1]
 assert(first.Player == "Watcher" and first.Arguments[2] == '"x"' and first.Types[1] == "number", "calls are described")
-assert(compiles(first.Code), "the call's code compiles")
+assert(first.Code == nil and compiles(Format.call(first.Remote, first.Method, first.Arguments)), "watchers can make the code")
+spy:Log(remote, "ToServer", "FireServer", watcher, table.pack(table.create(40, string.rep("y", 400))))
+local huge = spy._watchers[watcher].Queue[6]
+assert(string.find(huge.Arguments[1], "too long to show", 1, true), "long arguments are replaced")
+table.remove(spy._watchers[watcher].Queue)
 
 spy:_send()
 assert(#sent == 1 and #sent[1].Batch.Calls == 3 and sent[1].Batch.Dropped == 2, "over the limit is counted, not sent")
@@ -99,6 +122,12 @@ spy:Log(remote, "ToServer", "FireServer", watcher, table.pack())
 spy:_send()
 assert(#sent == 2 and #sent[2].Batch.Calls == 0 and sent[2].Batch.Dropped == 1, "the limit lasts a second")
 
+canWatch = false
+spy:Log(remote, "ToServer", "FireServer", watcher, table.pack())
+spy:_send()
+assert(#sent == 2 and spy._watchers[watcher] == nil, "watchers who lose the rank stop getting calls")
+canWatch = true
+spy._watchers[watcher] = { Queue = {}, Dropped = 0, Sent = 0, Window = os.clock() }
 watcher.Parent = nil
 spy._watchers[watcher].Window = -math.huge
 spy:Log(remote, "ToServer", "FireServer", watcher, table.pack())

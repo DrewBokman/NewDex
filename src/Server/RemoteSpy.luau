@@ -16,12 +16,15 @@ local RunService = game:GetService("RunService")
 
 local FLUSH_INTERVAL = 0.1
 local QUEUE_LIMIT = 200 -- Per watcher, between flushes
+local ARGUMENT_LIMIT = 2000 -- Characters of one argument as Luau
+local CALL_LIMIT = 8000 -- Characters of all of a call's arguments
 
 local RemoteSpy = {}
 RemoteSpy.__index = RemoteSpy
 
 --- options: Config (the RemoteSpy config), Format (the Format module), Excluded (instances to
---- never record) and Event (the RemoteEvent that carries calls to watchers).
+--- never record), Event (the RemoteEvent that carries calls to watchers) and CanWatch, a
+--- function(player): boolean checked before each send.
 function RemoteSpy.new(options)
 	local config = options.Config or {}
 	local ignored = {}
@@ -33,6 +36,9 @@ function RemoteSpy.new(options)
 		_format = options.Format,
 		_excluded = options.Excluded or {},
 		_event = options.Event,
+		_canWatch = options.CanWatch or function()
+			return true
+		end,
 		_ignored = ignored,
 		_watchers = {}, -- Player -> { Queue, Dropped, Sent, Window }
 		_connections = {}, -- Remote -> RBXScriptConnection
@@ -55,15 +61,41 @@ function RemoteSpy:_shouldRecord(remote: Instance): boolean
 	return not self._excluded[remote] and not self._ignored[remote.Name]
 end
 
+-- Arguments as Luau, with very long ones replaced so a call has a bounded size
+function RemoteSpy:_describe(args)
+	local Format, options = self._format, self:_formatOptions()
+	local formatted, total = Format.arguments(args, args.n or #args, options), 0
+	for index, text in formatted do
+		if #text > ARGUMENT_LIMIT or total + #text > CALL_LIMIT then
+			formatted[index] = `nil --[[ {#text} characters, too long to show ]]`
+		end
+		total += #formatted[index]
+	end
+	return formatted
+end
+
 --- Records a call. direction is "ToServer" or "ToClient". player is who sent or received it.
 --- args is a table.pack result. result, if given, is a table.pack of what an invoke returned.
+--- Watchers make the code that repeats the call from Remote, Method and Arguments.
 function RemoteSpy:Log(remote: Instance, direction: string, method: string, player: Player?, args, result)
-	if next(self._watchers) == nil or not self:_shouldRecord(remote) then
+	if not self:_shouldRecord(remote) then
 		return
 	end
-	local Format, options = self._format, self:_formatOptions()
+	-- Formatting is the expensive part, skip it when nobody has room
+	local hasRoom = false
+	for _, watcher in self._watchers do
+		if #watcher.Queue < QUEUE_LIMIT then
+			hasRoom = true
+		else
+			watcher.Dropped += 1
+		end
+	end
+	if not hasRoom then
+		return
+	end
+	local Format = self._format
 	local path = Format.path(remote)
-	local formatted = Format.arguments(args, args.n or #args, options)
+	local formatted = self:_describe(args)
 	local call = {
 		Id = self._nextId,
 		Time = os.time(),
@@ -76,15 +108,12 @@ function RemoteSpy:Log(remote: Instance, direction: string, method: string, play
 		UserId = if player then player.UserId else nil,
 		Arguments = formatted,
 		Types = Format.types(args, args.n or #args),
-		Returned = if result then Format.arguments(result, result.n or #result, options) else nil,
-		Code = Format.call(path, method, formatted),
+		Returned = if result then self:_describe(result) else nil,
 	}
 	self._nextId += 1
 	for _, watcher in self._watchers do
 		if #watcher.Queue < QUEUE_LIMIT then
 			table.insert(watcher.Queue, call)
-		else
-			watcher.Dropped += 1
 		end
 	end
 end
@@ -151,7 +180,12 @@ end
 function RemoteSpy:_send()
 	local perSecond = self._config.MaxCallsPerSecond or 120
 	local now = os.clock()
-	for player, watcher in self._watchers do
+	for player, watcher in table.clone(self._watchers) do
+		-- Their rank can go down while they watch
+		if not self._canWatch(player) then
+			self:Unwatch(player)
+			continue
+		end
 		if now - watcher.Window >= 1 then
 			watcher.Window, watcher.Sent = now, 0
 		end
