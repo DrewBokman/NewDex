@@ -37,7 +37,7 @@ Api.Version = VERSION
 
 Api.Permissions = Permissions.new(Config, {
 	IsStudio = RunService:IsStudio(),
-	CreatorType = game.CreatorType.Name,
+	CreatorType = if game.CreatorType == Enum.CreatorType.Group then "Group" else "User",
 	CreatorId = game.CreatorId,
 })
 

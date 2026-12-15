@@ -9,7 +9,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: ok-nick/setup-aftman@v0.4.2
         with:
@@ -35,7 +35,7 @@ jobs:
           rojo build -o NewDex.rbxl place.project.json
           rojo build -o NewDexPortable.rbxm portable.project.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: NewDex
           path: |
