@@ -30,6 +30,7 @@ local Instances = require(script.Actions.Instances)
 local InstanceTree = require(script.Stores.InstanceTree)
 local Launcher = require(script.Shell.Launcher)
 local LoadingScreen = require(script.Shell.LoadingScreen)
+local LocalActions = require(script.Actions.Local)
 local Logs = require(script.Stores.Logs)
 local Menu = require(script.Components.Menu)
 local ModelViewerApp = require(script.Apps.ModelViewer)
@@ -41,6 +42,7 @@ local RemoteInstance = require(script.Stores.RemoteInstance)
 local Scope = require(script.Core.Scope)
 local Selection = require(script.Stores.Selection)
 local SelectionVisuals = require(script.Apps.Explorer.SelectionVisuals)
+local Server = require(script.Stores.Server)
 local ServerAccess = require(script.Stores.ServerAccess)
 local ServerTree = require(script.Stores.ServerTree)
 local Settings = require(script.Stores.Settings)
@@ -51,6 +53,16 @@ local Workspace = require(script.Shell.Workspace)
 local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 local dex = script
 local scope = Scope.new()
+
+-- Portable Dex runs without the NewDex server: no server view, and edits stay on this client
+local isPortable = dex.Parent ~= nil and dex.Parent:GetAttribute("Portable") == true
+if isPortable and dex.Parent:GetAttribute("OnlyInStudio") == true and not game:GetService("RunService"):IsStudio() then
+	dex:Destroy()
+	return
+end
+if isPortable then
+	Server.Local = LocalActions()
+end
 
 local function unload()
 	if not scope:IsDestroyed() then
@@ -137,10 +149,12 @@ explorer = windows:AddWindow({
 	Build = function(windowScope, content)
 		ContextSwitcher(windowScope, content, {
 			Context = contexts.Current,
-			OnSelected = function(name)
-				Menu.close()
-				contexts:Switch(name)
-			end,
+			OnSelected = if isPortable
+				then nil
+				else function(name)
+					Menu.close()
+					contexts:Switch(name)
+				end,
 			Build = function(appScope, body, name)
 				local context = (contexts :: any)[name]
 				ExplorerApp(appScope, body, {
@@ -186,7 +200,11 @@ local consoleWindow = windows:AddWindow({
 	Title = "Console",
 	Size = Vector2.new(720, 420),
 	Build = function(windowScope, content)
-		console = ConsoleApp(windowScope, content, { Logs = logs, Open = consoleOpen })
+		console = ConsoleApp(windowScope, content, {
+			Logs = logs,
+			Open = consoleOpen,
+			Views = if isPortable then { "Client" } else { "Client", "Server" },
+		})
 	end,
 })
 scope:Add(consoleWindow.Open:onChange(function(open)
@@ -283,6 +301,8 @@ for _, module in script.Extensions:GetChildren() do
 		require(module)({
 			Scope = scope,
 			API = api,
+			--- True when there's no NewDex server; Stores.Server's Local actions can be extended
+			Portable = isPortable,
 			Overlay = overlay,
 			Console = table.freeze({
 				Window = consoleWindow,

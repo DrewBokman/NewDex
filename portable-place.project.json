@@ -1,0 +1,15 @@
+{
+	"name": "NewDex Portable Test Place",
+	"tree": {
+		"$className": "DataModel",
+		"StarterGui": {
+			"Dex_Client": {
+				"$path": "src/Dex_Client",
+				"$attributes": {
+					"Portable": true,
+					"OnlyInStudio": false
+				}
+			}
+		}
+	}
+}

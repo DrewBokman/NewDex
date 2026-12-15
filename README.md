@@ -53,10 +53,17 @@ NewDex.Give(player)
 
 See [docs/Api.md](docs/Api.md).
 
+### Portable Dex
+
+Need it without any setup? `NewDexPortable.rbxm` is a single ScreenGui for **StarterGui**, with no
+ranks and no server part. It's for testing: everything runs on the player's own client, and
+edits don't replicate. See [docs/Portable.md](docs/Portable.md).
+
 ## Documentation
 
 - [Setup and configuration](docs/Setup.md)
 - [Server API](docs/Api.md)
+- [Portable Dex](docs/Portable.md)
 - [Remote Spy](docs/RemoteSpy.md)
 - [Code execution](docs/CodeExecution.md)
 - [Improvements over the old Dex](docs/Improvements.md)
@@ -76,6 +83,10 @@ rojo build -o NewDex.rbxm default.project.json
 
 ```bash
 rojo build -o NewDex.rbxl place.project.json
+```
+
+```bash
+rojo build -o NewDexPortable.rbxm portable.project.json
 ```
 
 ```bash

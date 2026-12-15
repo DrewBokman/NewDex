@@ -44,6 +44,9 @@ function Logs.new(scope)
 	end)
 
 	task.spawn(function()
+		if Server.isPortable() then
+			return -- No server to read from
+		end
 		local pending, loaded = {}, false
 		local event = ReplicatedStorage:WaitForChild("NewDex_LogEvent")
 		if scope:IsDestroyed() then

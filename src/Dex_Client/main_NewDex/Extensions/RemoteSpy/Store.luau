@@ -43,7 +43,16 @@ function Store.new(scope)
 		self.Calls:set(table.clone(self._entries))
 	end)
 
+	if Server.isPortable() then
+		-- Only this client's side can be recorded, starting and stopping needs no server
+		Server.Local.remotespy = function()
+			return true
+		end
+	end
 	task.spawn(function()
+		if Server.isPortable() then
+			return
+		end
 		local event = ReplicatedStorage:WaitForChild("NewDex_SpyEvent")
 		if scope:IsDestroyed() then
 			return

@@ -1,12 +1,27 @@
 -- Wraps NewDex_Event. RemoteInstances are sent as ids.
+-- Portable Dex has no server: Server.Local then holds actions that run on this client instead.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RemoteInstance = require(script.Parent.RemoteInstance)
 
-local event = ReplicatedStorage:WaitForChild("NewDex_Event") :: RemoteFunction
-
 local Server = {}
+
+--- Lowercase action name -> function(...), set when Dex runs without a server
+Server.Local = nil :: { [string]: (...any) -> any }?
+
+local event: RemoteFunction? = nil
+local function getEvent(): RemoteFunction
+	if not event then
+		event = ReplicatedStorage:WaitForChild("NewDex_Event") :: RemoteFunction
+	end
+	return event :: RemoteFunction
+end
+
+--- Whether Dex runs without a server
+function Server.isPortable(): boolean
+	return Server.Local ~= nil
+end
 
 local function decode(value)
 	if type(value) ~= "table" then
@@ -23,6 +38,14 @@ end
 
 --- Yields. Returns success and the result or error.
 function Server.invoke(action: string, ...: any): (boolean, any)
+	local actions = Server.Local
+	if actions then
+		local run = actions[string.lower(action)]
+		if not run then
+			return false, `{action} needs the NewDex server.`
+		end
+		return pcall(run, ...)
+	end
 	local count = select("#", ...)
 	local arguments, hasReference = { ... }, false
 	for index = 1, count do
@@ -31,13 +54,18 @@ function Server.invoke(action: string, ...: any): (boolean, any)
 			hasReference = true
 		end
 	end
-	local ok, result = pcall(event.InvokeServer, event, action, table.unpack(arguments, 1, count))
+	local remote = getEvent()
+	local ok, result = pcall(remote.InvokeServer, remote, action, table.unpack(arguments, 1, count))
 	return ok, if ok and hasReference then decode(result) else result
 end
 
 --- Like invoke, but for ServerContext
 function Server.request(name: string, ...: any): (boolean, any)
-	return pcall(event.InvokeServer, event, "ServerContext", name, ...)
+	if Server.Local then
+		return false, "The server view needs the NewDex server."
+	end
+	local remote = getEvent()
+	return pcall(remote.InvokeServer, remote, "ServerContext", name, ...)
 end
 
 return Server

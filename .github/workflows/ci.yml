@@ -33,6 +33,7 @@ jobs:
         run: |
           rojo build -o NewDex.rbxm default.project.json
           rojo build -o NewDex.rbxl place.project.json
+          rojo build -o NewDexPortable.rbxm portable.project.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -40,3 +41,4 @@ jobs:
           path: |
             NewDex.rbxm
             NewDex.rbxl
+            NewDexPortable.rbxm

@@ -21,7 +21,8 @@ local FILTERS = {
 --- Returns what extensions can use
 return function(scope, content: Frame, context)
 	local logs = context.Logs
-	local view, query, footer = State.value("Client"), State.value(""), State.value(FOOTER)
+	local views = context.Views or { "Client", "Server" }
+	local view, query, footer = State.value(views[1]), State.value(""), State.value(FOOTER)
 	local textSize = State.value(14)
 	local selected = State.value(nil)
 	local shown = State.value({})
@@ -67,15 +68,18 @@ return function(scope, content: Frame, context)
 		Size = UDim2.new(1, -16, 0, TOP - 10),
 		Parent = content,
 	})
-	SegmentedControl(scope, {
-		Choices = { "Client", "Server" },
-		Value = view,
-		OnSelected = function(name)
-			view:set(name)
-		end,
-		Props = { Size = UDim2.new(0, 130, 1, 0), Parent = bar },
-	})
-	local x = 136
+	local x = 0
+	if #views > 1 then
+		SegmentedControl(scope, {
+			Choices = views,
+			Value = view,
+			OnSelected = function(name)
+				view:set(name)
+			end,
+			Props = { Size = UDim2.new(0, 130, 1, 0), Parent = bar },
+		})
+		x = 136
+	end
 	for _, filter in FILTERS do
 		local state = filters[filter.Types[1]]
 		IconButton(scope, {

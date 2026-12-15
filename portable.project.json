@@ -1,0 +1,10 @@
+{
+	"name": "Dex_Client",
+	"tree": {
+		"$path": "src/Dex_Client",
+		"$attributes": {
+			"Portable": true,
+			"OnlyInStudio": false
+		}
+	}
+}

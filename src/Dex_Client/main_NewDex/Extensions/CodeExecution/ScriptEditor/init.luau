@@ -343,7 +343,7 @@ return function(scope, content: Frame, context)
 	tool("Rename", -306, 56, rename)
 	tool("Delete", -246, 50, delete)
 	SegmentedControl(scope, {
-		Choices = { "Client", "Server" },
+		Choices = context.Views,
 		Value = view,
 		OnSelected = function(name)
 			view:set(name)
