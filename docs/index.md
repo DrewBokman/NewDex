@@ -19,6 +19,10 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
 
 </div>
 
+![NewDex Explorer and Properties in a running game](assets/screenshots/explorer-properties.png){ .nd-shot }
+
+[More screenshots :octicons-arrow-right-24:](Screenshots.md)
+
 <div class="grid cards nd-cards" markdown>
 
 -   :material-file-tree:{ .lg } **Explorer**

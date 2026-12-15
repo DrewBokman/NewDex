@@ -48,6 +48,7 @@ extra_css:
 
 nav:
   - Home: index.md
+  - Screenshots: Screenshots.md
   - Getting started:
       - Install and configure: Setup.md
       - Portable Dex: Portable.md

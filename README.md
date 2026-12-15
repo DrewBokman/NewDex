@@ -11,6 +11,8 @@ system, taken out so that it works on its own. It does not need Adonis or any ot
 > checks run on the server. It is not an exploit, and it can't be injected into games you don't
 > own.
 
+![NewDex Explorer and Properties in a running game](docs/assets/screenshots/explorer-properties.png)
+
 ## Features
 
 | | |
@@ -23,6 +25,15 @@ system, taken out so that it works on its own. It does not need Adonis or any ot
 | **Code execution** | Command bar and script editor with highlighting, linting, autocomplete and saved scripts. Runs code on the server or on your client, compiled by [Lumen](https://github.com/DrewBokman/Lumen), so modern Luau works even with `LoadStringEnabled` off. |
 | **Model Viewer** | Shows any model in a viewport you can rotate. |
 | **Ranks** | Decide who gets Dex, the Remote Spy and code execution: by user id, group role, game ownership, Studio, or your own function. |
+
+## Screenshots
+
+<table>
+<tr><td width="50%"><img src="docs/assets/screenshots/server-explorer.png" alt="Server view"><br><b>Server view</b>: The Server tab browses instances that never replicate, such as ServerStorage.</td><td width="50%"><img src="docs/assets/screenshots/console.png" alt="Console"><br><b>Console</b>: Client and server output with type filters, search and a command bar with Luau highlighting.</td></tr>
+<tr><td width="50%"><img src="docs/assets/screenshots/model-viewer.png" alt="Model Viewer"><br><b>Model Viewer</b>: Any model in a viewport you can rotate and zoom.</td><td width="50%"><img src="docs/assets/screenshots/color-picker.png" alt="Color editor"><br><b>Color editor</b>: HSV, RGB and hex input, with swatches and a before/after preview.</td></tr>
+<tr><td width="50%"><img src="docs/assets/screenshots/brickcolor-picker.png" alt="BrickColor picker"><br><b>BrickColor picker</b>: Every BrickColor, searchable by name.</td><td width="50%"><img src="docs/assets/screenshots/colorsequence-editor.png" alt="ColorSequence editor"><br><b>ColorSequence editor</b>: Drag keypoints along the gradient and change their colors.</td></tr>
+<tr><td width="50%"><img src="docs/assets/screenshots/numbersequence-editor.png" alt="NumberSequence editor"><br><b>NumberSequence editor</b>: Keypoints on a graph, with time, value and envelope.</td><td width="50%"><img src="docs/assets/screenshots/menu.png" alt="Dex menu"><br><b>Dex menu</b>: Open any window, switch theme and animations, or unload Dex.</td></tr>
+</table>
 
 ## Install
 
