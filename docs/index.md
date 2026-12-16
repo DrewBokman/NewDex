@@ -79,9 +79,9 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
 
 === "NewDex"
 
-    1. Download `NewDex.rbxm` from the latest
-       [CI run](https://github.com/DrewBokman/NewDex/actions/workflows/ci.yml) (artifact
-       **NewDex**), or build it with `rojo build -o NewDex.rbxm default.project.json`.
+    1. Download `NewDex.rbxm` from the
+       [latest release](https://github.com/DrewBokman/NewDex/releases/latest), or build it with
+       `rojo build -o NewDex.rbxm default.project.json`.
     2. Put it in **ServerScriptService**.
     3. Open `NewDex > Config` and choose who may use it. With the default config, the game's
        owner and everyone in Studio play tests can use everything.
@@ -95,7 +95,7 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
 
 === "Portable"
 
-    1. Download `NewDexPortable.rbxm` from the same CI run, or build it with
+    1. Download `NewDexPortable.rbxm` from the same release, or build it with
        `rojo build -o NewDexPortable.rbxm portable.project.json`.
     2. Put it in **StarterGui**. There's nothing to configure.
     3. Play. Dex opens for every player, and everything stays on their own client.

@@ -39,8 +39,9 @@ system, taken out so that it works on its own. It does not need Adonis or any ot
 
 ## Install
 
-1. Get `NewDex.rbxm`: download the `NewDex` artifact of the latest CI run (the repository's
-   Actions tab), or build it yourself (see [Development](#development)).
+1. Get `NewDex.rbxm`: download it from the
+   [latest release](https://github.com/DrewBokman/NewDex/releases/latest), or build it yourself
+   (see [Development](#development)).
 2. Put it in **ServerScriptService**.
 3. Open `NewDex > Config` and choose who may use it. With the default config, the game's owner
    and everyone in Studio play tests can use everything.
@@ -68,9 +69,10 @@ See [docs/Api.md](docs/Api.md).
 
 ### Portable Dex
 
-Need it without any setup? `NewDexPortable.rbxm` is a single ScreenGui for **StarterGui**, with no
-ranks and no server part. It's for testing: everything runs on the player's own client, and
-edits don't replicate. See [docs/Portable.md](docs/Portable.md).
+Need it without any setup? `NewDexPortable.rbxm` (also in the
+[latest release](https://github.com/DrewBokman/NewDex/releases/latest)) is a single ScreenGui for
+**StarterGui**, with no ranks and no server part. It's for testing: everything runs on the
+player's own client, and edits don't replicate. See [docs/Portable.md](docs/Portable.md).
 
 ## Documentation
 
