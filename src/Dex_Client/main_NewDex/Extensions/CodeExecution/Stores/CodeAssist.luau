@@ -307,9 +307,11 @@ function CodeAssist:Lint(source: string)
 	return Linter.lint(source, { IsGlobal = isGlobal })
 end
 
---- Returns suggestions at a position; see Luau/Completion.
-function CodeAssist:Complete(source: string, cursor: number, explicit: boolean?)
-	local ok, result = pcall(Completion.complete, source, cursor, self.Provider, { Explicit = explicit })
+--- Returns suggestions at a position; see Luau/Completion. globals are more global names to suggest, such as
+--- the Globals that the caller's last Lint of the whole code found, since only the code before the cursor is read.
+function CodeAssist:Complete(source: string, cursor: number, explicit: boolean?, globals: { [string]: any }?)
+	local options = { Explicit = explicit, Globals = globals }
+	local ok, result = pcall(Completion.complete, source, cursor, self.Provider, options)
 	if not ok then
 		task.spawn(error, result, 0) -- Report it but don't break typing
 		return nil
@@ -339,11 +341,18 @@ function CodeAssist:CheckSyntax(source: string, owner: any)
 	if self._checks[owner] ~= request or not ok or type(result) ~= "table" or result.Throttled then
 		return nil
 	end
-	local line, message = tonumber(result.Line), tostring(result.Message)
+	local line = tonumber(result.Line)
 	if not line then
 		return nil
 	end
-	-- The compiler only gives the line
+	return CodeAssist.problemAt(source, line, tostring(result.Message))
+end
+
+--[[
+	A compiler error in source as a diagnostic: the compiler only gives the line, so it covers that line
+	from its first character that isn't a space. A line past the end is the last line.
+]]
+function CodeAssist.problemAt(source: string, line: number, message: string)
 	local position, current = 1, 1
 	while current < line do
 		local newline = string.find(source, "\n", position, true)
@@ -365,6 +374,18 @@ function CodeAssist:CheckSyntax(source: string, owner: any)
 		Column = start - position + 1,
 		FromCompiler = true,
 	}
+end
+
+--[[
+	The diagnostic for why running source failed, when the reason is that it doesn't compile: the server
+	then gives reasons like "Line 3: Expected ...". nil for any other reason.
+]]
+function CodeAssist.failedRunProblem(source: string, reason: string)
+	local line, message = string.match(reason, "^Line (%d+): (.+)$")
+	if not line then
+		return nil
+	end
+	return CodeAssist.problemAt(source, tonumber(line) :: number, message)
 end
 
 return CodeAssist

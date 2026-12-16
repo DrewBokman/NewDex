@@ -1,5 +1,7 @@
 -- Items are { Text, Icon?, Class?, Shortcut?, Disabled?, OnActivated? } or { Divider = true, Text? }
 
+local UserInputService = game:GetService("UserInputService")
+
 local Corner = require(script.Parent.Corner)
 local Icon = require(script.Parent.Icon)
 local Interaction = require(script.Parent.Interaction)
@@ -18,8 +20,22 @@ local SEARCH_HEIGHT = 32
 local Menu = {}
 local current
 
-local function createRow(rowScope, item, container, close)
-	local button = New(rowScope, "TextButton", { Size = UDim2.fromScale(1, 1), Parent = container })
+--- True for an item that can be activated: not a divider, and not disabled
+local function isActivatable(item): boolean
+	return not item.Divider and not item.Disabled
+end
+
+--- Makes a VirtualList row. highlighted is the item Enter activates in a searchable menu, which is painted.
+local function createRow(rowScope, item, container, close, highlighted)
+	local highlight = New(rowScope, "Frame", {
+		BackgroundColor3 = Theme.color("Selected"),
+		BackgroundTransparency = 0,
+		Size = UDim2.fromScale(1, 1),
+		Visible = false,
+		Parent = container,
+	})
+	Corner(rowScope, highlight, "Small")
+	local button = New(rowScope, "TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = container })
 	Corner(rowScope, button, "Small")
 	Interaction(rowScope, button)
 	local icon = Icon.new(rowScope, { Position = UDim2.fromOffset(7, 5), Parent = button })
@@ -49,7 +65,14 @@ local function createRow(rowScope, item, container, close)
 		Parent = container,
 	})
 
+	-- Shows the highlight if the row's item is the highlighted one
+	local function paint()
+		local data = item:get()
+		highlight.Visible = data ~= nil and data == highlighted:get()
+	end
+	rowScope:Add(highlighted:onChange(paint))
 	rowScope:Add(item:observe(function(data)
+		paint()
 		if not data then
 			return
 		end
@@ -87,6 +110,35 @@ local function createRow(rowScope, item, container, close)
 	end)
 end
 
+--[[
+	Returns the items whose text contains the query, ignoring case: exact matches first, then those that
+	start with it, then the rest, each in their original order. Dividers are left out, unless the query is
+	empty: then it returns items itself.
+]]
+function Menu.search(items, query: string)
+	local needle = string.lower(query)
+	if needle == "" then
+		return items
+	end
+	local exact, starts, contains = {}, {}, {}
+	for _, item in items do
+		if not item.Divider then
+			local text = string.lower(item.Text)
+			local at = string.find(text, needle, 1, true)
+			if text == needle then
+				table.insert(exact, item)
+			elseif at == 1 then
+				table.insert(starts, item)
+			elseif at then
+				table.insert(contains, item)
+			end
+		end
+	end
+	table.move(starts, 1, #starts, #exact + 1, exact)
+	table.move(contains, 1, #contains, #exact + 1, exact)
+	return exact
+end
+
 function Menu.close()
 	if current then
 		local scope = current
@@ -95,7 +147,13 @@ function Menu.close()
 	end
 end
 
---- FlipHeight is the height of the button, so the menu can open above it
+--[[
+	Opens a menu, and closes any other. options: Items, Position, Width?, MaxHeight?, Searchable?, FlipHeight?
+	FlipHeight is the height of the button, so the menu can open above it. A searchable menu has a search
+	box: with a keyboard, typing highlights the best match, the up and down keys move the highlight, and
+	Enter activates the highlighted item. Without one, nothing is highlighted, so the return key of a touch
+	keyboard only puts that keyboard away.
+]]
 function Menu.open(parentScope, overlay: ScreenGui, options)
 	Menu.close()
 	local scope = parentScope:Child()
@@ -110,6 +168,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 	end
 
 	local visible = State.value(options.Items)
+	local highlighted = State.value(nil)
 	local header = options.Searchable and SEARCH_HEIGHT or 0
 	local screen = overlay.AbsoluteSize
 	local width = options.Width or 220
@@ -127,6 +186,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 	y = math.clamp(y, 4, math.max(4, screen.Y - height - 4))
 
 	local blocker = New(scope, "TextButton", {
+		Modal = true, -- Frees the mouse in first person and shift lock
 		Size = UDim2.fromScale(1, 1),
 		Parent = overlay,
 		On = { MouseButton1Down = Menu.close, MouseButton2Down = Menu.close },
@@ -146,11 +206,11 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 	Motion.to(panel, Motion.Normal, { Position = UDim2.fromOffset(x, y) })
 	Motion.popIn(New(scope, "UIScale", { Parent = panel }), 0.96)
 
-	VirtualList(scope, {
+	local list = VirtualList(scope, {
 		Items = visible,
 		RowHeight = ROW_HEIGHT,
 		CreateRow = function(rowScope, item, container)
-			createRow(rowScope, item, container, Menu.close)
+			createRow(rowScope, item, container, Menu.close, highlighted)
 		end,
 		Props = {
 			Position = UDim2.fromOffset(PADDING, PADDING + header),
@@ -160,6 +220,26 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 	})
 
 	if options.Searchable then
+		--- Highlights an item, or nothing, and scrolls to it
+		local function highlight(data)
+			highlighted:set(data)
+			local index = data and table.find(visible:get(), data)
+			if index then
+				list:ScrollTo(index)
+			end
+		end
+		--- Moves the highlight by step, to the next item that can be activated
+		local function move(step: number)
+			local items = visible:get()
+			local index = table.find(items, highlighted:get()) or (if step > 0 then 0 else #items + 1)
+			repeat
+				index += step
+			until index < 1 or index > #items or isActivatable(items[index])
+			if items[index] then
+				highlight(items[index])
+			end
+		end
+
 		local query = State.value("")
 		local _, box = TextField(scope, {
 			Placeholder = "Search",
@@ -169,18 +249,45 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 				Size = UDim2.new(1, -PADDING * 2 - 4, 0, Theme.Control),
 				Parent = panel,
 			},
+			OnSubmit = function(_, enterPressed)
+				local data = highlighted:get()
+				if enterPressed and data and isActivatable(data) then
+					Menu.close()
+					if data.OnActivated then
+						data.OnActivated()
+					end
+				end
+			end,
 		})
 		scope:Add(query:onChange(function(text)
-			local needle = string.lower(text)
-			local matches = {}
-			for _, item in options.Items do
-				if needle == "" or (not item.Divider and string.find(string.lower(item.Text), needle, 1, true)) then
-					table.insert(matches, item)
+			visible:set(Menu.search(options.Items, text))
+			highlight(nil)
+			-- On a phone, the return key is how the touch keyboard is put away, so it mustn't pick an item
+			if text ~= "" and UserInputService.KeyboardEnabled then
+				move(1)
+			end
+		end))
+		scope:Connect(UserInputService.InputBegan, function(input)
+			if box:IsFocused() then
+				if input.KeyCode == Enum.KeyCode.Down then
+					move(1)
+				elseif input.KeyCode == Enum.KeyCode.Up then
+					move(-1)
 				end
 			end
-			visible:set(matches)
-		end))
-		if game:GetService("UserInputService").KeyboardEnabled then
+		end)
+		Label(scope, {
+			Position = UDim2.fromOffset(PADDING, PADDING + header),
+			Size = UDim2.new(1, -PADDING * 2, 0, ROW_HEIGHT),
+			Text = "No matches found",
+			TextColor3 = Theme.color("TextMuted"),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			Visible = State.computed(scope, { visible }, function(items)
+				return #items == 0
+			end),
+			Parent = panel,
+		})
+		if UserInputService.KeyboardEnabled then
 			task.defer(function()
 				if not scope:IsDestroyed() then
 					box:CaptureFocus()

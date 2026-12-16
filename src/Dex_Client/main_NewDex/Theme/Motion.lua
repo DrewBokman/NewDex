@@ -9,13 +9,20 @@ local Out, Quad, Quart = Enum.EasingDirection.Out, Enum.EasingStyle.Quad, Enum.E
 
 local Motion = {
 	Enabled = State.value(true),
+	--- Follows Roblox's Reduce Motion setting, which turns animations off whatever Enabled is
+	Reduced = State.value(GuiService.ReducedMotionEnabled),
 	Fast = TweenInfo.new(0.1, Quad, Out),
 	Normal = TweenInfo.new(0.18, Quart, Out),
 	Slow = TweenInfo.new(0.26, Quart, Out),
 }
 
+GuiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
+	Motion.Reduced:set(GuiService.ReducedMotionEnabled)
+end)
+
 local running = setmetatable({}, { __mode = "k" }) -- [object][channel] = tween
 
+--- True if animations play: they're on in Dex and Roblox's Reduce Motion setting is off
 function Motion.isActive(): boolean
 	return Motion.Enabled:get() and not GuiService.ReducedMotionEnabled
 end

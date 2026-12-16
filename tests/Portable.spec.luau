@@ -52,4 +52,37 @@ assert(not failed and problem == "no", "errors are returned")
 local requested = Server.request("children", 1)
 assert(not requested and not waited, "the server view is refused without waiting")
 
+-- Actions/Local: Copy keeps the copy, so Copy, Cut and Paste work in portable Dex
+local function fakeInstance(name: string): any
+	local instance = { Name = name, ClassName = "Part", Parent = nil :: any }
+	function instance.IsA(_, className: string): boolean
+		return className == "Part" or className == "Instance"
+	end
+	function instance.Clone(self)
+		return fakeInstance(self.Name)
+	end
+	return instance
+end
+local LocalActions = Helpers.load("src/Dex_Client/main_NewDex/Actions/Local.lua", {
+	game = {
+		GetService = function()
+			return {}
+		end,
+	},
+	typeof = function(value: any): string
+		return if type(value) == "table" and value.Clone then "Instance" else typeof(value)
+	end,
+	assert = assert,
+	pcall = pcall,
+	string = string,
+	table = table,
+	type = type,
+})
+local actions = LocalActions()
+local copied, copyProblem = pcall(actions.copy, fakeInstance("Wall"))
+assert(copied and copyProblem == true, `copying works ({copyProblem})`)
+local folder = fakeInstance("Folder")
+local pasted = actions.paste(folder)
+assert(#pasted == 1 and pasted[1].Name == "Wall" and pasted[1].Parent == folder, "the copy is pasted")
+
 print("Portable checks passed")

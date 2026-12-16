@@ -1,22 +1,35 @@
+local TextService = game:GetService("TextService")
+local UserInputService = game:GetService("UserInputService")
+
 local IconButton = require(script.Parent.Parent.Components.IconButton)
+local Input = require(script.Parent.Parent.Core.Input)
 local Label = require(script.Parent.Parent.Components.Label)
+local LineSelection = require(script.LineSelection)
 local New = require(script.Parent.Parent.Core.New)
 local Row = require(script.Row)
 local SegmentedControl = require(script.Parent.Parent.Components.SegmentedControl)
 local State = require(script.Parent.Parent.Core.State)
 local TextField = require(script.Parent.Parent.Components.TextField)
 local Theme = require(script.Parent.Parent.Theme)
+local Toolbar = require(script.Toolbar)
 local VirtualList = require(script.Parent.Parent.Components.VirtualList)
 
-local TOP = 38
 local FOOTER = 8
 local DETAIL = 96
+local DETAIL_BAR = 28 -- Above the selected lines: how many there are, and buttons for the selection
+local TEXT_LIMIT = 16000 -- Characters shown for the selected lines
 local FILTERS = {
-	{ Text = "Output", Types = { Enum.MessageType.MessageOutput } },
-	{ Text = "Info", Types = { Enum.MessageType.MessageInfo } },
-	{ Text = "Warn", Types = { Enum.MessageType.MessageWarning } },
-	{ Text = "Error", Types = { Enum.MessageType.MessageError } },
+	{ Text = "Output", Short = "Out", Types = { Enum.MessageType.MessageOutput } },
+	{ Text = "Info", Short = "Info", Types = { Enum.MessageType.MessageInfo } },
+	{ Text = "Warn", Short = "Warn", Types = { Enum.MessageType.MessageWarning } },
+	{ Text = "Error", Short = "Err", Types = { Enum.MessageType.MessageError } },
 }
+
+-- Width of a line's time column at a text size
+local function timeWidth(size: number): number
+	local bounds = TextService:GetTextSize("00:00:00", size, Enum.Font.Code, Vector2.new(10000, 10000))
+	return math.ceil(bounds.X) + 8
+end
 
 --- Returns what extensions can use
 return function(scope, content: Frame, context)
@@ -24,13 +37,19 @@ return function(scope, content: Frame, context)
 	local views = context.Views or { "Client", "Server" }
 	local view, query, footer = State.value(views[1]), State.value(""), State.value(FOOTER)
 	local textSize = State.value(14)
-	local selected = State.value(nil)
+	local selected = State.value({}) -- Set of the selected lines
+	local anchor = nil -- The line a Shift-click selects from
 	local shown = State.value({})
+	local top = State.value(Toolbar.ROW_PITCH + 8) -- Where the list starts, below the toolbar
 	local filters = {}
 	for _, filter in FILTERS do
 		filters[filter.Types[1]] = State.value(true)
 	end
 
+	local function deselect()
+		anchor = nil
+		selected:set({})
+	end
 	local function update()
 		local needle, result = string.lower(query:get()), {}
 		for _, entry in logs[view:get()]:get() do
@@ -55,65 +74,92 @@ return function(scope, content: Frame, context)
 	end))
 	scope:Add(query:onChange(update))
 	scope:Add(view:onChange(function()
-		selected:set(nil)
+		deselect()
 		update()
 	end))
 	for _, filter in filters do
 		scope:Add(filter:onChange(update))
 	end
 	update()
+	-- The selected lines which are in view, in order
+	local lines = State.computed(scope, { selected, shown }, LineSelection.ordered)
 
 	local bar = New(scope, "Frame", {
 		Position = UDim2.fromOffset(8, 4),
-		Size = UDim2.new(1, -16, 0, TOP - 10),
+		Size = UDim2.new(1, -16, 0, Toolbar.ROW_HEIGHT),
 		Parent = content,
 	})
-	local x = 0
-	if #views > 1 then
-		SegmentedControl(scope, {
+	local switch = if #views > 1
+		then SegmentedControl(scope, {
 			Choices = views,
 			Value = view,
 			OnSelected = function(name)
 				view:set(name)
 			end,
-			Props = { Size = UDim2.new(0, 130, 1, 0), Parent = bar },
+			Props = { Size = UDim2.fromOffset(Toolbar.SWITCH_WIDTH, Toolbar.ROW_HEIGHT), Parent = bar },
 		})
-		x = 136
-	end
-	for _, filter in FILTERS do
+		else nil
+	local filterGroup = New(scope, "Frame", { Parent = bar })
+	local filterButtons = {}
+	for index, filter in FILTERS do
 		local state = filters[filter.Types[1]]
-		IconButton(scope, {
+		filterButtons[index] = IconButton(scope, {
 			Active = state,
 			OnActivated = function()
 				state:set(not state:get())
 			end,
-			Props = {
-				Position = UDim2.fromOffset(x, 2),
-				Size = UDim2.fromOffset(48, 24),
-				Text = filter.Text,
-				Parent = bar,
-			},
+			Props = { Text = filter.Text, Parent = filterGroup },
 		})
-		x += 48
 	end
 	local filterField = TextField(scope, {
 		Clearable = true,
 		Placeholder = "Filter",
 		Text = query,
-		Props = {
-			Position = UDim2.fromOffset(x + 6, 2),
-			Size = UDim2.new(1, -x - 12 - 104, 0, Theme.Control),
-			Parent = bar,
-		},
+		Props = { Parent = bar },
 	})
+	local buttonGroup = New(scope, "Frame", { Parent = bar })
+	local buttonsWidth = 104
+
+	-- Places the toolbar's parts for its width, on more rows when one isn't wide enough
+	local laidOut = nil
+	local function layout()
+		local width = bar.AbsoluteSize.X
+		local key = `{width} {buttonsWidth}`
+		if width <= 0 or key == laidOut then
+			return
+		end
+		laidOut = key
+		local parts, rows, compact = Toolbar.arrange(width, switch ~= nil, buttonsWidth)
+		local function place(object, part, y, height)
+			object.Position = UDim2.fromOffset(part.X, part.Row * Toolbar.ROW_PITCH + y)
+			object.Size = UDim2.fromOffset(part.Width, height)
+		end
+		if switch then
+			place(switch, parts.Switch, 0, Toolbar.ROW_HEIGHT)
+		end
+		place(filterGroup, parts.Filters, 2, 24)
+		local filterWidth = if compact then Toolbar.COMPACT_FILTER_WIDTH else Toolbar.FILTER_WIDTH
+		for index, button in filterButtons do
+			button.Position = UDim2.fromOffset((index - 1) * filterWidth, 0)
+			button.Size = UDim2.fromOffset(filterWidth, 24)
+			button.Text = if compact then FILTERS[index].Short else FILTERS[index].Text
+		end
+		place(filterField, parts.Field, 2, Theme.Control)
+		place(buttonGroup, parts.Buttons, 2, 24)
+		local height = rows * Toolbar.ROW_PITCH - (Toolbar.ROW_PITCH - Toolbar.ROW_HEIGHT)
+		bar.Size = UDim2.new(1, -16, 0, height)
+		top:set(height + 10)
+	end
+	scope:Connect(bar:GetPropertyChangedSignal("AbsoluteSize"), layout)
+
 	local function corner(text, offset, width, onActivated)
 		return IconButton(scope, {
 			OnActivated = onActivated,
 			Props = {
-				Position = UDim2.new(1, offset, 0, 2),
+				Position = UDim2.new(1, offset, 0, 0),
 				Size = UDim2.fromOffset(width, 24),
 				Text = text,
-				Parent = bar,
+				Parent = buttonGroup,
 			},
 		})
 	end
@@ -124,24 +170,27 @@ return function(scope, content: Frame, context)
 		textSize:set(math.min(28, textSize:get() + 1))
 	end)
 	corner("Clear", -50, 50, function()
-		selected:set(nil)
+		deselect()
 		logs:Clear(view:get())
 	end)
+	layout()
+
 	local listArea = New(scope, "Frame", {
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
-		Position = UDim2.fromOffset(8, TOP),
 		Parent = content,
 	})
-	scope:Add(State.computed(scope, { selected, footer }, function(entry, height)
-		return height + (if entry then DETAIL else 0)
-	end):observe(function(bottom)
-		listArea.Size = UDim2.new(1, -16, 1, -TOP - bottom)
+	scope:Add(State.computed(scope, { lines, footer, top }, function(entries, height, listTop)
+		return { listTop, height + (if #entries > 0 then DETAIL + DETAIL_BAR else 0) }
+	end):observe(function(edges)
+		listArea.Position = UDim2.fromOffset(8, edges[1])
+		listArea.Size = UDim2.new(1, -16, 1, -edges[1] - edges[2])
 	end))
 	-- Row height depends on text size, so the list has to be rebuilt
 	local listScope = scope:Child()
 	scope:Add(textSize:observe(function(size)
 		listScope:Clear()
+		local width = timeWidth(size)
 		VirtualList(listScope, {
 			Items = shown,
 			RowHeight = size + 4,
@@ -149,9 +198,13 @@ return function(scope, content: Frame, context)
 			CreateRow = function(rowScope, item, container)
 				Row(rowScope, item, container, {
 					TextSize = size,
+					TimeWidth = width,
 					Selected = selected,
 					OnSelected = function(entry)
-						selected:set(if selected:get() == entry then nil else entry)
+						local mode = if Input.isShiftDown() then "Range" elseif Input.isCtrlDown() then "Toggle" else nil
+						local result
+						result, anchor = LineSelection.click(selected:get(), shown:get(), anchor, entry, mode)
+						selected:set(result)
 					end,
 				})
 			end,
@@ -170,7 +223,65 @@ return function(scope, content: Frame, context)
 		Parent = listArea,
 	})
 
-	-- Full message of the selected line, so it can be copied
+	-- Selects every line in view
+	local function selectAll()
+		local entries = shown:get()
+		anchor = entries[1]
+		selected:set(LineSelection.all(entries))
+	end
+	-- Ctrl+A also selects them, while the pointer is over the list
+	scope:Connect(UserInputService.InputBegan, function(input, processed)
+		if
+			not processed
+			and input.KeyCode == Enum.KeyCode.A
+			and Input.isCtrlDown()
+			and not UserInputService:GetFocusedTextBox()
+			and Input.isTopmost(listArea, Input.pointer())
+		then
+			selectAll()
+		end
+	end)
+
+	-- The selected lines, so they can be copied
+	local hasLines = State.computed(scope, { lines }, function(entries)
+		return #entries > 0
+	end)
+	local detailBar = New(scope, "Frame", {
+		Position = State.computed(scope, { footer }, function(height)
+			return UDim2.new(0, 8, 1, -height - DETAIL - DETAIL_BAR)
+		end),
+		Size = UDim2.new(1, -16, 0, DETAIL_BAR),
+		Visible = hasLines,
+		Parent = content,
+	})
+	Label(scope, {
+		Position = UDim2.fromOffset(4, 0),
+		Size = UDim2.new(1, -150, 1, 0),
+		Text = State.computed(scope, { lines }, function(entries)
+			return if #entries == 1 then "1 line selected" else `{#entries} lines selected`
+		end),
+		TextColor3 = Theme.color("TextMuted"),
+		TextSize = Theme.Text.Small,
+		Parent = detailBar,
+	})
+	IconButton(scope, {
+		OnActivated = selectAll,
+		Props = {
+			Position = UDim2.new(1, -140, 0, 2),
+			Size = UDim2.fromOffset(70, 24),
+			Text = "Select All",
+			Parent = detailBar,
+		},
+	})
+	IconButton(scope, {
+		OnActivated = deselect,
+		Props = {
+			Position = UDim2.new(1, -66, 0, 2),
+			Size = UDim2.fromOffset(66, 24),
+			Text = "Deselect",
+			Parent = detailBar,
+		},
+	})
 	local detail = New(scope, "ScrollingFrame", {
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Position = State.computed(scope, { footer }, function(height)
@@ -179,9 +290,7 @@ return function(scope, content: Frame, context)
 		ScrollBarImageColor3 = Theme.color("Border"),
 		ScrollBarThickness = 6,
 		Size = UDim2.new(1, -16, 0, DETAIL),
-		Visible = State.computed(scope, { selected }, function(entry)
-			return entry ~= nil
-		end),
+		Visible = hasLines,
 		Parent = content,
 	})
 	New(scope, "TextBox", {
@@ -190,8 +299,8 @@ return function(scope, content: Frame, context)
 		MultiLine = true,
 		Position = UDim2.fromOffset(4, 6),
 		Size = UDim2.new(1, -16, 0, 0),
-		Text = State.computed(scope, { selected }, function(entry)
-			return if entry then string.sub(entry.Message, 1, 16000) else ""
+		Text = State.computed(scope, { lines }, function(entries)
+			return LineSelection.text(entries, TEXT_LIMIT)
 		end),
 		TextColor3 = Theme.color("Text"),
 		TextEditable = false,
@@ -201,7 +310,6 @@ return function(scope, content: Frame, context)
 		Parent = detail,
 	})
 
-	local buttonsWidth = 104
 	return {
 		Content = content,
 		View = view,
@@ -209,8 +317,9 @@ return function(scope, content: Frame, context)
 		--- Adds a button to the toolbar, left of the others.
 		AddButton = function(text: string, width: number, onActivated: () -> ()): TextButton
 			buttonsWidth += width + 4
-			filterField.Size = UDim2.new(1, -x - 12 - buttonsWidth, 0, Theme.Control)
-			return corner(text, -buttonsWidth, width, onActivated)
+			local button = corner(text, -buttonsWidth, width, onActivated)
+			layout()
+			return button
 		end,
 	}
 end

@@ -5,6 +5,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RemoteInstance = require(script.Parent.RemoteInstance)
 
+local SESSION_ATTRIBUTE = "DexSession" -- Set by the server on the copy of Dex it gives
+
 local Server = {}
 
 --- Lowercase action name -> function(...), set when Dex runs without a server
@@ -57,6 +59,38 @@ function Server.invoke(action: string, ...: any): (boolean, any)
 	local remote = getEvent()
 	local ok, result = pcall(remote.InvokeServer, remote, action, table.unpack(arguments, 1, count))
 	return ok, if ok and hasReference then decode(result) else result
+end
+
+--- The id of the session the server gave this copy of Dex, or nil if it has none, such as portable Dex.
+--- Read it before Dex is destroyed: it's an attribute of the Dex_Client ScreenGui.
+function Server.sessionId(): number?
+	local stores = script.Parent
+	local main = stores and stores.Parent
+	local gui = main and main.Parent
+	local id = gui and gui:GetAttribute(SESSION_ATTRIBUTE)
+	return if type(id) == "number" then id else nil
+end
+
+--- Whether a message on NewDex_LogEvent is for this copy of Dex. Messages name the session they're for;
+--- one for another session was meant for an older copy, and Roblox kept it until this copy listened.
+function Server.isForThisCopy(message: any): boolean
+	if type(message) ~= "table" or message.Session == nil then
+		return true
+	end
+	local id = Server.sessionId()
+	return id == nil or message.Session == id
+end
+
+--- Tells the server the player unloaded this copy of Dex, so it stops sending it server output.
+--- Doesn't yield. Only call it when the player unloads Dex, not when a new copy replaces this one.
+function Server.close()
+	if Server.Local then
+		return
+	end
+	local id = Server.sessionId()
+	if id then
+		task.spawn(Server.invoke, "Close", id)
+	end
 end
 
 --- Like invoke, but for ServerContext

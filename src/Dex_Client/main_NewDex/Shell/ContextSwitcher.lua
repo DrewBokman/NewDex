@@ -5,6 +5,7 @@ local SegmentedControl = require(script.Parent.Parent.Components.SegmentedContro
 local Theme = require(script.Parent.Parent.Theme)
 
 local HEIGHT = 34
+local BADGE_HEIGHT = 20
 
 --- Build(scope, content, name) runs again when the view changes. Without OnSelected there is no switcher.
 return function(scope, content: Frame, options)
@@ -38,23 +39,37 @@ return function(scope, content: Frame, options)
 		current = scope:Child()
 		-- Own frame so it all gets removed together
 		local frame = New(current, "Frame", { Size = UDim2.fromScale(1, 1), Parent = body })
-		options.Build(current, frame, name)
+		local view = frame
+		if not options.OnSelected and name == "Server" then
+			-- Without a switcher, a strip below the view says that it shows the server
+			view = New(current, "Frame", { Size = UDim2.new(1, 0, 1, -BADGE_HEIGHT), Parent = frame })
+			local strip = New(current, "Frame", {
+				AnchorPoint = Vector2.new(0, 1),
+				Position = UDim2.fromScale(0, 1),
+				Size = UDim2.new(1, 0, 0, BADGE_HEIGHT),
+				Parent = frame,
+			})
+			New(current, "Frame", {
+				BackgroundColor3 = Theme.color("BorderSubtle"),
+				BackgroundTransparency = 0,
+				Size = UDim2.new(1, 0, 0, 1),
+				Parent = strip,
+			})
+			Label(current, {
+				Position = UDim2.fromOffset(8, 0),
+				Size = UDim2.new(1, -16, 1, 0),
+				Text = "Server",
+				TextColor3 = Theme.color("Accent"),
+				TextSize = Theme.Text.Small,
+				Parent = strip,
+			})
+		end
+		options.Build(current, view, name)
 		if hasShown then
 			-- Comes from the side of the choice that was selected
 			Motion.set(frame, { Position = UDim2.fromOffset(if name == "Server" then 24 else -24, 0) })
 			Motion.to(frame, Motion.Normal, { Position = UDim2.new() })
 		end
 		hasShown = true
-		if not options.OnSelected and name == "Server" then
-			Label(current, {
-				Position = UDim2.new(0, 8, 1, -20),
-				Size = UDim2.fromOffset(52, 16),
-				Text = "Server",
-				TextColor3 = Theme.color("Accent"),
-				TextSize = Theme.Text.Small,
-				ZIndex = 5,
-				Parent = frame,
-			})
-		end
 	end))
 end

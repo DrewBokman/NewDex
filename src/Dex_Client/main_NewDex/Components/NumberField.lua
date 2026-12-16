@@ -3,7 +3,7 @@ local New = require(script.Parent.Parent.Core.New)
 local TextField = require(script.Parent.TextField)
 local Theme = require(script.Parent.Parent.Theme)
 
---- options: Label, LabelWidth, Value (State), Decimals, OnChanged(number), Props
+--- options: Label, LabelWidth, Value (State), Decimals, Editable (see TextField), OnChanged(number), Props
 return function(scope, options): Frame
 	local container = New(scope, "Frame", options.Props)
 	local width = options.LabelWidth or 16
@@ -26,6 +26,7 @@ return function(scope, options): Frame
 	end
 	local _
 	_, box = TextField(scope, {
+		Editable = options.Editable,
 		Props = {
 			Position = UDim2.fromOffset(width + 4, 0),
 			Size = UDim2.new(1, -width - 4, 1, 0),

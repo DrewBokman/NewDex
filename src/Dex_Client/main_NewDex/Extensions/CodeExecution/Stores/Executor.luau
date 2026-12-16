@@ -8,18 +8,47 @@ local LIMIT = 50
 local Executor = {}
 Executor.__index = Executor
 
-function Executor.new()
+--- Reports an error from code that ran here as an error of its own, without a traceback of the compiler
+local function raise(message: string)
+	task.spawn(error, message, 0)
+end
+
+--[[
+	log(context, message, messageType) adds a line to the console's log for "Client" or "Server", where
+	messageType is an Enum.MessageType. Without it, lines are printed here and only reach the client's log.
+]]
+function Executor.new(log: ((string, string, any) -> ())?)
 	return setmetatable({
 		Confirmed = false,
+		_log = log,
 		_history = {},
 		_position = 0,
 	}, Executor)
 end
 
---- Yields. Code with a label is logged by that, and stays out of the history.
-function Executor:Run(code: string, context: string, label: string?)
+--[[
+	Adds a line to the log of the place code ran ("Client" or "Server"), as messageType, the name of an
+	Enum.MessageType. Without a log, fallback prints it here instead.
+]]
+function Executor:_report(context: string, message: string, messageType: string, fallback: (string) -> ())
+	local log = self._log
+	if log then
+		log(context, message, (Enum.MessageType :: any)[messageType])
+	else
+		fallback(message)
+	end
+end
+
+--[[
+	Yields. Runs code on the "Client" or "Server", and logs it there as "> code", or as "> Running label"
+	for code with a label, such as a saved script's name. Code with a label stays out of the history.
+	Returns true once the code is running, or false and why it couldn't run, which is also logged. A reason
+	like "Line 3: ..." means the code doesn't compile. Errors the code raises while it runs are logged only.
+]]
+function Executor:Run(code: string, context: string, label: string?): (boolean, string?)
+	local where = string.lower(context)
 	if label then
-		print(`> Running {label} on the {string.lower(context)}`)
+		self:_report(context, `> Running {label} on the {where}`, "MessageOutput", print)
 	else
 		if self._history[#self._history] ~= code then
 			table.insert(self._history, code)
@@ -28,21 +57,29 @@ function Executor:Run(code: string, context: string, label: string?)
 			end
 		end
 		self._position = 0
-		print(`> {code}`)
+		self:_report(context, `> {code}`, "MessageOutput", print)
 	end
 	local ok, result = Server.invoke(if context == "Server" then "Loadstring" else "LoadstringClient", code)
 	if ok and context ~= "Server" and type(result) == "string" then
 		-- The server compiled it, it runs here
-		ok, result = pcall(Executor.runBytecode, result)
+		ok, result = pcall(Executor.runBytecode, result, function(problem: string)
+			self:_report("Client", problem, "MessageError", raise)
+		end)
 	end
-	if not ok or result ~= true then
-		local reason = if ok then "It was refused." else string.gsub(tostring(result), "^[%w_%.]+:%d+: ", "")
-		warn(`Running code on the {string.lower(context)} failed: {reason}`)
+	if ok and result == true then
+		return true
 	end
+	local reason = if ok then "It was refused." else (string.gsub(tostring(result), "^[%w_%.]+:%d+: ", ""))
+	self:_report(context, `Running code on the {where} failed: {reason}`, "MessageError", warn)
+	return false, reason
 end
 
---- Runs Lumen bytecode from the server in a new thread, with the usual globals but no script.
-function Executor.runBytecode(bytecode: string): boolean
+--[[
+	Runs Lumen bytecode from the server in a new thread, with the usual globals but no script. Returns true.
+	An error while it runs goes to onError with its message, which names the line in the code: a traceback
+	would only show the compiler's own lines. Without onError it's reported as an error of its own.
+]]
+function Executor.runBytecode(bytecode: string, onError: ((string) -> ())?): boolean
 	local globals = getfenv(0)
 	local env = setmetatable({}, {
 		__index = function(_, name)
@@ -56,7 +93,13 @@ function Executor.runBytecode(bytecode: string): boolean
 	if not run then
 		error(problem, 0)
 	end
-	task.spawn(run)
+	local report = onError or raise
+	task.spawn(function()
+		local ok, failure = xpcall(run, tostring)
+		if not ok then
+			report(failure)
+		end
+	end)
 	return true
 end
 

@@ -13,8 +13,12 @@ function Scripts.new()
 	return setmetatable({
 		--- A state of the saved scripts as an array of { Name, Source }, sorted by name.
 		List = State.value({}),
+		--- A state of whether the list came from the server
 		Loaded = State.value(false),
-		_loading = false,
+		--- A state of why the last load failed, or nil
+		Failed = State.value(nil),
+		-- The threads waiting for the load that's running, or nil when none is
+		_waiting = nil,
 	}, Scripts)
 end
 
@@ -33,14 +37,21 @@ local function failure(ok, result): string?
 	return reason
 end
 
---- Yields. Only loads once.
-function Scripts:Load()
-	if self._loading or self.Loaded:get() then
-		return
+--[[
+	Yields until the saved scripts are loaded. Returns true once they are, or false and why they couldn't
+	be, which Failed also holds. Only loads once: a call made while a load is running waits for that one.
+]]
+function Scripts:Load(): (boolean, string?)
+	if self.Loaded:get() then
+		return true
+	elseif self._waiting then
+		table.insert(self._waiting, coroutine.running())
+		return coroutine.yield()
 	end
-	self._loading = true
+	self._waiting = {}
+	self.Failed:set(nil)
 	local ok, result = Server.invoke("ListScripts")
-	self._loading = false
+	local problem = nil
 	if ok and type(result) == "table" then
 		local list = {}
 		for _, entry in result do
@@ -51,8 +62,18 @@ function Scripts:Load()
 		self.List:set(sorted(list))
 		self.Loaded:set(true)
 	else
-		warn(`Dex couldn't load your saved scripts: {failure(ok, result)}`)
+		problem = if ok then "The server didn't send them." else failure(ok, result)
+		self.Failed:set(problem)
 	end
+	local waiting = self._waiting
+	self._waiting = nil
+	for _, thread in waiting do
+		-- Unless it was cancelled meanwhile
+		if coroutine.status(thread) == "suspended" then
+			task.spawn(thread, problem == nil, problem)
+		end
+	end
+	return problem == nil, problem
 end
 
 function Scripts:Get(name: string)
@@ -64,9 +85,13 @@ function Scripts:Get(name: string)
 	return nil
 end
 
---- Yields. Returns an error message if it failed.
-function Scripts:Save(name: string, source: string): string?
-	local problem = failure(Server.invoke("SaveScript", name, source))
+--[[
+	Yields. Returns an error message if it failed. isNew is true when name isn't the name the script was
+	saved under (its first save, or Save as), so the server refuses it if another script has that name
+	instead of replacing that script.
+]]
+function Scripts:Save(name: string, source: string, isNew: boolean?): string?
+	local problem = failure(Server.invoke("SaveScript", name, source, isNew == true))
 	if problem then
 		return problem
 	end

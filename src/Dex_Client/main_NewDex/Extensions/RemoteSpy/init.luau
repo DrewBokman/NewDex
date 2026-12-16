@@ -5,10 +5,15 @@
 	Record is on. Selecting a call shows its arguments as Luau, and code that makes it again.
 ]]
 
+local UserInputService = game:GetService("UserInputService")
+
 local Dex = script:FindFirstAncestor("main_NewDex")
 
+local Calls = require(script.Calls)
 local IconButton = require(Dex.Components.IconButton)
+local Input = require(Dex.Core.Input)
 local Label = require(Dex.Components.Label)
+local Layout = require(script.Layout)
 local Menu = require(Dex.Components.Menu)
 local New = require(Dex.Core.New)
 local SegmentedControl = require(Dex.Components.SegmentedControl)
@@ -18,44 +23,22 @@ local TextField = require(Dex.Components.TextField)
 local Theme = require(Dex.Theme)
 local VirtualList = require(Dex.Components.VirtualList)
 
-local TOP = 38
 local ROW_HEIGHT = 22
-local DETAIL = 150
+local DETAIL = 150 -- Height of the detail pane, when the window has room for it
 local STATUS = 22
-local DIRECTIONS = { "All", "To server", "To client" }
-local DIRECTION_KEYS = { ["To server"] = "ToServer", ["To client"] = "ToClient" }
+local TOOL_ROW = 28
+-- Values of the direction filter, with their labels, and the labels for narrow windows
+local DIRECTIONS = { "All", "ToServer", "ToClient" }
+local LABELS = { "All", "To server", "To client" }
+local SHORT_LABELS = { "All", "↑", "↓" }
 
-local function summary(call): string
-	local text = table.concat(call.Arguments or {}, ", ")
-	text = string.gsub(text, "%s+", " ")
-	return if #text > 160 then string.sub(text, 1, 157) .. "..." else text
-end
-
-local function detailText(call): string
-	if not call then
-		return ""
-	end
-	local lines = {
-		`-- {call.ClassName} {call.Remote}`,
-		`-- {if call.Direction == "ToServer" then "Sent to the server" else "Sent to this client"}{if call.Player
-			then ` by {call.Player} ({call.UserId})`
-			else ""} at {os.date("%H:%M:%S", call.Time)}`,
-	}
-	if call.Types and #call.Types > 0 then
-		local described = {}
-		for index, kind in call.Types do
-			described[index] = `[{index}] {kind}`
-		end
-		table.insert(lines, `-- Arguments: {table.concat(described, ", ")}`)
-	end
-	if call.Returned then
-		table.insert(lines, `-- Returned: {table.concat(call.Returned, ", ")}`)
-	end
-	table.insert(lines, "")
-	table.insert(lines, call.Code)
-	return string.sub(table.concat(lines, "\n"), 1, 16000)
-end
-
+--[[
+	One row of the call list. context:
+	Selected: State of the selected call
+	OpenMenu(call, position?): opens the call's menu
+	Columns: State of the columns from Layout.columns
+	LocalUserId: this player's UserId
+]]
 local function createRow(scope, item, container, context)
 	local button = New(scope, "TextButton", {
 		BackgroundColor3 = Theme.color("Selected"),
@@ -72,37 +55,56 @@ local function createRow(scope, item, container, context)
 					context.OpenMenu(call)
 				end
 			end,
+			-- Touch has no right click
+			TouchLongPress = function(positions, state)
+				local call = item:get()
+				if call and state == Enum.UserInputState.Begin then
+					context.OpenMenu(call, positions[1])
+				end
+			end,
 		},
 	})
-	local function label(x: number, width: UDim, props)
+	local function label(props)
 		props.Font = Enum.Font.Code
-		props.Position = UDim2.fromOffset(x, 0)
-		props.Size = UDim2.new(width, UDim.new(1, 0))
 		props.TextSize = Theme.Text.Small
 		props.TextTruncate = Enum.TextTruncate.AtEnd
 		props.Parent = button
 		return Label(scope, props)
 	end
-	local time = label(8, UDim.new(0, 62), { TextColor3 = Theme.color("TextDisabled") })
-	local arrow = label(70, UDim.new(0, 20), {})
-	local name = label(92, UDim.new(0, 150), { TextColor3 = Theme.color("Text") })
-	local player = label(246, UDim.new(0, 110), { TextColor3 = Theme.color("TextMuted") })
-	local args = label(360, UDim.new(1, -368), { TextColor3 = Theme.color("TextMuted") })
+	local cells = {
+		Time = label({ TextColor3 = Theme.color("TextDisabled") }),
+		Arrow = label({}),
+		Name = label({ TextColor3 = Theme.color("Text") }),
+		Player = label({ TextColor3 = Theme.color("TextMuted") }),
+		Arguments = label({ TextColor3 = Theme.color("TextMuted") }),
+	}
+
+	-- Columns follow the list's width, so a narrow list still shows the arguments
+	scope:Add(context.Columns:observe(function(columns)
+		for column, cell in cells do
+			local place = columns[column]
+			cell.Visible = place ~= nil
+			if place then
+				cell.Position = UDim2.fromOffset(place.X, 0)
+				cell.Size = if place.Width then UDim2.new(0, place.Width, 1, 0) else UDim2.new(1, -place.X - 8, 1, 0)
+			end
+		end
+	end))
 
 	local function paint()
 		local call = item:get()
 		if call then
 			button.BackgroundTransparency = if context.Selected:get() == call then 0 else 1
-			arrow.TextColor3 = Theme.color(if call.Direction == "ToServer" then "Info" else "Warning"):get()
+			cells.Arrow.TextColor3 = Theme.color(if call.Direction == "ToServer" then "Info" else "Warning"):get()
 		end
 	end
 	scope:Add(item:onChange(function(call)
 		if call then
-			time.Text = os.date("%H:%M:%S", call.Time)
-			arrow.Text = if call.Direction == "ToServer" then "↑" else "↓"
-			name.Text = call.Name
-			player.Text = call.Player or ""
-			args.Text = summary(call)
+			cells.Time.Text = Calls.time(call.Time)
+			cells.Arrow.Text = if call.Direction == "ToServer" then "↑" else "↓"
+			cells.Name.Text = call.Name
+			cells.Player.Text = Calls.playerText(call, context.LocalUserId)
+			cells.Arguments.Text = Calls.summary(call)
 			paint()
 		end
 	end))
@@ -114,41 +116,74 @@ return function(dex)
 	local scope = dex.Scope
 	local store = Store.new(scope)
 	local localPlayer = game:GetService("Players").LocalPlayer
+	-- Without the NewDex server only calls sent to this client are recorded
+	local portable = dex.Portable == true
 
 	local direction, query = State.value("All"), State.value("")
-	local mineOnly, record = State.value(false), State.value(true)
+	-- The remote picked with "Show only this remote". It's matched exactly while the filter
+	-- field still holds its path.
+	local exact = State.value(nil)
+	local mineOnly, record = store.OnlyMine, State.value(true)
 	local selected, shown = State.value(nil), State.value({})
+	local columns = State.value(Layout.columns(math.huge))
+	-- While the pointer is on the list, new calls wait so rows don't move under it
+	local pointing, waiting = State.value(false), State.value(0)
 
-	local function update()
-		local needle, wanted = string.lower(query:get()), DIRECTION_KEYS[direction:get()]
+	scope:Add(query:onChange(function(text)
+		if exact:get() ~= nil and text ~= exact:get() then
+			exact:set(nil)
+		end
+	end))
+
+	-- Filters the calls into shown. force is set for changes the user makes, which show at once
+	-- even while new calls wait. An empty list has no rows to move, so it never waits.
+	local function update(force: boolean)
+		local filter = {
+			Direction = if direction:get() == "All" then nil else direction:get(),
+			OnlyMine = mineOnly:get(),
+			UserId = localPlayer.UserId,
+			Ignored = store.Ignored:get(),
+			Exact = exact:get(),
+			Query = string.lower(query:get()),
+		}
 		local result = {}
 		for _, call in store.Calls:get() do
-			if wanted and call.Direction ~= wanted then
-				continue
-			elseif mineOnly:get() and call.Direction == "ToServer" and call.UserId ~= localPlayer.UserId then
-				continue
-			elseif needle ~= "" and not string.find(string.lower(call.Remote), needle, 1, true) then
-				continue
+			if Calls.matches(call, filter) then
+				table.insert(result, call)
 			end
-			table.insert(result, call)
 		end
+		if pointing:get() and not force and #shown:get() > 0 then
+			waiting:set(Calls.countNew(shown:get(), result))
+			return
+		end
+		waiting:set(0)
 		shown:set(result)
 	end
-	for _, state in { store.Calls, direction, query, mineOnly } do
-		scope:Add(state:onChange(update))
+	scope:Add(store.Calls:onChange(function()
+		update(false)
+	end))
+	for _, state in { direction, query, exact, mineOnly, store.Ignored } do
+		scope:Add(state:onChange(function()
+			update(true)
+		end))
 	end
+	scope:Add(pointing:onChange(function(isPointing)
+		if not isPointing then
+			update(true)
+		end
+	end))
 
 	local window
-	local function openMenu(call)
-		local position = game:GetService("UserInputService"):GetMouseLocation()
-			- game:GetService("GuiService"):GetGuiInset()
+	--- Opens the menu of a call at position, or at the pointer
+	local function openMenu(call, position: Vector2?)
 		Menu.open(scope, dex.Overlay, {
-			Position = position,
+			Position = position or Input.pointer(),
 			Width = 220,
 			Items = {
 				{
 					Text = "Show only this remote",
 					OnActivated = function()
+						exact:set(call.Remote)
 						query:set(call.Remote)
 					end,
 				},
@@ -178,71 +213,86 @@ return function(dex)
 		Build = function(_windowScope, content)
 			local bar = New(scope, "Frame", {
 				Position = UDim2.fromOffset(8, 4),
-				Size = UDim2.new(1, -16, 0, TOP - 10),
+				Size = UDim2.new(1, -16, 0, TOOL_ROW),
 				Parent = content,
 			})
-			IconButton(scope, {
+			local recordButton = IconButton(scope, {
 				Active = record,
 				OnActivated = function()
 					record:set(not record:get())
 				end,
-				Props = { Position = UDim2.fromOffset(0, 2), Size = UDim2.fromOffset(58, 24), Text = "Record", Parent = bar },
+				Props = { Size = UDim2.fromOffset(58, 24), Text = "Record", Parent = bar },
 			})
-			SegmentedControl(scope, {
-				Choices = DIRECTIONS,
-				Value = direction,
-				OnSelected = function(choice)
-					direction:set(choice)
-				end,
-				Props = { Position = UDim2.fromOffset(64, 0), Size = UDim2.new(0, 230, 1, 0), Parent = bar },
-			})
-			IconButton(scope, {
-				Active = mineOnly,
-				OnActivated = function()
-					mineOnly:set(not mineOnly:get())
-				end,
-				Props = { Position = UDim2.fromOffset(300, 2), Size = UDim2.fromOffset(48, 24), Text = "Mine", Parent = bar },
-			})
-			TextField(scope, {
+			-- Rebuilt with other labels when the window gets narrow or wide
+			local directionScope, directionControl, shortLabels = nil, nil, nil
+			--- Replaces the direction control with one that has the short or the full labels
+			local function buildDirection(short: boolean)
+				if directionScope then
+					directionScope:Destroy()
+				end
+				directionScope = scope:Child()
+				shortLabels = short
+				local labels = if short then SHORT_LABELS else LABELS
+				directionControl = SegmentedControl(directionScope, {
+					Choices = labels,
+					Value = State.computed(directionScope, { direction }, function(value)
+						return labels[table.find(DIRECTIONS, value) or 1]
+					end),
+					OnSelected = function(choice)
+						direction:set(DIRECTIONS[table.find(labels, choice) or 1])
+					end,
+					Props = { Parent = bar },
+				})
+			end
+			local mineButton = if portable
+				then nil
+				else IconButton(scope, {
+					Active = mineOnly,
+					OnActivated = function()
+						mineOnly:set(not mineOnly:get())
+					end,
+					Props = { Size = UDim2.fromOffset(48, 24), Text = "Mine", Parent = bar },
+				})
+			local field = TextField(scope, {
 				Clearable = true,
 				Placeholder = "Filter by remote",
 				Text = query,
-				Props = {
-					Position = UDim2.fromOffset(354, 2),
-					Size = UDim2.new(1, -354 - 56, 0, Theme.Control),
-					Parent = bar,
-				},
+				Props = { Parent = bar },
 			})
-			IconButton(scope, {
+			local clearButton = IconButton(scope, {
 				OnActivated = function()
 					selected:set(nil)
 					store:Clear()
 				end,
-				Props = { Position = UDim2.new(1, -50, 0, 2), Size = UDim2.fromOffset(50, 24), Text = "Clear", Parent = bar },
+				Props = { Size = UDim2.fromOffset(50, 24), Text = "Clear", Parent = bar },
 			})
 
 			local listArea = New(scope, "Frame", {
 				BackgroundColor3 = Theme.color("Field"),
 				BackgroundTransparency = 0,
-				Position = UDim2.fromOffset(8, TOP),
 				Parent = content,
 			})
-			scope:Add(selected:observe(function(call)
-				listArea.Size = UDim2.new(1, -16, 1, -TOP - STATUS - (if call then DETAIL else 0))
-			end))
 			VirtualList(scope, {
 				Items = shown,
 				RowHeight = ROW_HEIGHT,
 				Follow = true,
 				CreateRow = function(rowScope, item, container)
-					createRow(rowScope, item, container, { Selected = selected, OpenMenu = openMenu })
+					createRow(rowScope, item, container, {
+						Selected = selected,
+						OpenMenu = openMenu,
+						Columns = columns,
+						LocalUserId = localPlayer.UserId,
+					})
 				end,
 				Props = { Size = UDim2.fromScale(1, 1), Parent = listArea },
 			})
 			Label(scope, {
 				Position = UDim2.fromOffset(0, 20),
 				Size = UDim2.new(1, 0, 0, 20),
-				Text = State.computed(scope, { record }, function(isRecording)
+				Text = State.computed(scope, { record, shown, store.Calls }, function(isRecording, visible, all)
+					if #all > 0 and #visible == 0 then
+						return "No calls match the filters"
+					end
 					return if isRecording then "No calls yet" else "Recording is off"
 				end),
 				TextColor3 = Theme.color("TextDisabled"),
@@ -256,10 +306,8 @@ return function(dex)
 			-- The selected call as code, selectable so it can be copied
 			local detail = New(scope, "ScrollingFrame", {
 				AutomaticCanvasSize = Enum.AutomaticSize.XY,
-				Position = UDim2.new(0, 8, 1, -STATUS - DETAIL),
 				ScrollBarImageColor3 = Theme.color("Border"),
 				ScrollBarThickness = 6,
-				Size = UDim2.new(1, -16, 0, DETAIL),
 				Visible = State.computed(scope, { selected }, function(call)
 					return call ~= nil
 				end),
@@ -271,7 +319,9 @@ return function(dex)
 				MultiLine = true,
 				Position = UDim2.fromOffset(4, 6),
 				Size = UDim2.fromOffset(0, 0),
-				Text = State.computed(scope, { selected }, detailText),
+				Text = State.computed(scope, { selected }, function(call)
+					return Calls.detail(call, localPlayer.UserId)
+				end),
 				TextColor3 = Theme.color("Text"),
 				TextEditable = false,
 				TextSize = Theme.Text.Small,
@@ -282,29 +332,96 @@ return function(dex)
 			Label(scope, {
 				Position = UDim2.new(0, 10, 1, -STATUS),
 				Size = UDim2.new(1, -20, 0, STATUS),
-				Text = State.computed(scope, { shown, store.Calls, store.Dropped, store.Ignored }, function(
-					visible,
-					all,
-					dropped,
-					ignored
-				)
-					local ignoredCount = 0
-					for _ in ignored do
-						ignoredCount += 1
+				Text = State.computed(
+					scope,
+					{ shown, store.Calls, store.Dropped, store.Ignored, waiting, store.Problem },
+					function(visible, all, dropped, ignored, newCalls, problem)
+						local ignoredCount = 0
+						for _ in ignored do
+							ignoredCount += 1
+						end
+						local parts = { `{#visible} of {#all} calls` }
+						if problem then
+							table.insert(parts, 1, `Not recording calls to the server: {problem}`)
+						end
+						if newCalls > 0 then
+							table.insert(parts, `{newCalls} new, shown when the pointer leaves the list`)
+						end
+						if dropped > 0 then
+							table.insert(parts, `{dropped} not sent by the server (rate limit)`)
+						end
+						if ignoredCount > 0 then
+							table.insert(parts, `{ignoredCount} remotes ignored`)
+						end
+						if portable then
+							table.insert(parts, "Portable: only calls sent to this client are recorded")
+						end
+						return table.concat(parts, " · ")
 					end
-					local parts = { `{#visible} of {#all} calls` }
-					if dropped > 0 then
-						table.insert(parts, `{dropped} not sent by the server (rate limit)`)
-					end
-					if ignoredCount > 0 then
-						table.insert(parts, `{ignoredCount} remotes ignored`)
-					end
-					return table.concat(parts, " · ")
+				),
+				TextColor3 = State.computed(scope, { store.Problem, Theme.Mode }, function(problem)
+					return Theme.color(if problem then "Danger" else "TextDisabled"):get()
 				end),
-				TextColor3 = Theme.color("TextDisabled"),
 				TextSize = Theme.Text.Small,
 				Parent = content,
 			})
+
+			-- Places the controls for the window's size: see Layout
+			local function relayout()
+				local size = content.AbsoluteSize
+				local tools = Layout.toolbar(math.max(0, size.X - 16), portable)
+				bar.Size = UDim2.new(1, -16, 0, tools.Height)
+				recordButton.Position = UDim2.fromOffset(tools.Record.X, tools.Record.Y + 2)
+				if not portable then
+					if shortLabels ~= tools.ShortLabels then
+						buildDirection(tools.ShortLabels)
+					end
+					directionControl.Position = UDim2.fromOffset(tools.Direction.X, tools.Direction.Y)
+					directionControl.Size = UDim2.fromOffset(tools.Direction.Width, TOOL_ROW)
+					mineButton.Position = UDim2.fromOffset(tools.Mine.X, tools.Mine.Y + 2)
+				end
+				field.Position = UDim2.fromOffset(tools.Filter.X, tools.Filter.Y + 2)
+				field.Size = UDim2.fromOffset(tools.Filter.Width, Theme.Control)
+				clearButton.Position = UDim2.fromOffset(tools.Clear.X, tools.Clear.Y + 2)
+
+				-- The detail pane leaves the list most of a short window
+				local top = 4 + tools.Height + 6
+				local detailHeight = math.min(DETAIL, math.floor(size.Y * 0.4))
+				local shownDetail = if selected:get() then detailHeight else 0
+				listArea.Position = UDim2.fromOffset(8, top)
+				listArea.Size = UDim2.new(1, -16, 1, -top - STATUS - shownDetail)
+				detail.Position = UDim2.new(0, 8, 1, -STATUS - detailHeight)
+				detail.Size = UDim2.new(1, -16, 0, detailHeight)
+				columns:set(Layout.columns(size.X - 16))
+			end
+			scope:Connect(content:GetPropertyChangedSignal("AbsoluteSize"), relayout)
+			scope:Add(selected:onChange(relayout))
+			relayout()
+
+			--- Notes whether the pointer is on the list, and not on a window or menu in front of it
+			local function track(position: Vector2 | Vector3)
+				pointing:set(
+					window ~= nil
+						and window.Open:get()
+						and Input.isWithin(listArea, position)
+						and Input.isTopmost(listArea, position)
+				)
+			end
+			scope:Connect(UserInputService.InputChanged, function(input)
+				if input.UserInputType == Enum.UserInputType.MouseMovement then
+					track(Input.pointer())
+				end
+			end)
+			scope:Connect(UserInputService.InputBegan, function(input)
+				if input.UserInputType == Enum.UserInputType.Touch then
+					track(input.Position)
+				end
+			end)
+			scope:Connect(UserInputService.InputEnded, function(input)
+				if input.UserInputType == Enum.UserInputType.Touch then
+					pointing:set(false)
+				end
+			end)
 		end,
 	})
 
@@ -313,6 +430,11 @@ return function(dex)
 		local wanted = window.Open:get() and record:get()
 		task.spawn(store.SetRecording, store, wanted)
 	end
-	scope:Add(window.Open:onChange(sync))
+	scope:Add(window.Open:onChange(function(open)
+		if not open then
+			pointing:set(false)
+		end
+		sync()
+	end))
 	scope:Add(record:onChange(sync))
 end

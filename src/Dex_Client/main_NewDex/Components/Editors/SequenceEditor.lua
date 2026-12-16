@@ -2,6 +2,7 @@ local Button = require(script.Parent.Parent.Button)
 local ColorEditor = require(script.Parent.ColorEditor)
 local Corner = require(script.Parent.Parent.Corner)
 local Input = require(script.Parent.Parent.Parent.Core.Input)
+local Label = require(script.Parent.Parent.Label)
 local New = require(script.Parent.Parent.Parent.Core.New)
 local NumberField = require(script.Parent.Parent.NumberField)
 local Popover = require(script.Parent.Parent.Popover)
@@ -12,6 +13,9 @@ local Theme = require(script.Parent.Parent.Parent.Theme)
 local WIDTH = 440
 local GRAPH_HEIGHT = 170
 local BAR_HEIGHT = 60
+local DOT = 12 -- How large a NumberSequence keypoint looks
+local HANDLE = 28 -- How wide the area that selects and drags a keypoint is
+local TOUCH_REACH = 24 -- A tap this close to a keypoint selects it instead of adding one
 
 local function toPoints(sequence, isColor)
 	local points = {}
@@ -38,27 +42,38 @@ local function toSequence(points, isColor)
 	return if isColor then ColorSequence.new(keypoints) else NumberSequence.new(keypoints)
 end
 
+--- Returns the lowest and highest values a NumberSequence graph shows, as { lowest, highest }: whole
+--- numbers that include 0 to 1, and every keypoint with its envelope
+local function bounds(points): { number }
+	local lowest, highest = 0, 1
+	for _, point in points do
+		local envelope = point.Envelope or 0
+		lowest = math.min(lowest, point.Value - envelope)
+		highest = math.max(highest, point.Value + envelope)
+	end
+	return { math.floor(lowest), math.ceil(highest) }
+end
+
+--- Opens an editor for a ColorSequence if isColor is true, or else a NumberSequence. onApply gets the new sequence.
 return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onApply)
 	local default = if isColor then ColorSequence.new(Color3.new(1, 1, 1)) else NumberSequence.new(0)
 	local initial = toPoints(value or default, isColor)
 	local points, selected = State.value(initial), State.value(1)
+	local refusal = State.value("") -- Why the last action did nothing, until something changes
 	local height = if isColor then BAR_HEIGHT else GRAPH_HEIGHT
 
+	-- Values can be negative, for properties like ParticleEmitter.Squash, but envelopes can't
 	local function update(index, changes)
-		if changes.Value and not isColor then
-			changes.Value = math.max(0, changes.Value)
-		end
 		if not isColor then
-			-- Envelope can't go below zero
 			local point = points:get()[index]
-			changes.Envelope = math.clamp(changes.Envelope or point.Envelope, 0, changes.Value or point.Value)
+			changes.Envelope = math.max(0, changes.Envelope or point.Envelope)
 		end
 		points:set(Sequence.update(points:get(), index, changes))
 	end
 
 	Popover(parentScope, overlay, {
 		Title = if isColor then "ColorSequence" else "NumberSequence",
-		Size = Vector2.new(WIDTH + 40, height + 66),
+		Size = Vector2.new(WIDTH + 40, height + 78),
 		OnReset = function()
 			selected:set(1)
 			points:set(initial)
@@ -77,20 +92,13 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 			Corner(scope, area, "Medium", "BorderSubtle")
 			local gradient = isColor and New(scope, "UIGradient", { Parent = area })
 
-			local top = State.computed(scope, { points }, function(list)
-				local highest = 1
-				for _, point in list do
-					highest = math.max(highest, if isColor then 1 else point.Value + (point.Envelope or 0))
-				end
-				return math.ceil(highest)
-			end)
-
 			local function timeAt(position): number
 				return math.clamp((position.X - area.AbsolutePosition.X) / math.max(area.AbsoluteSize.X, 1), 0, 1)
 			end
-			local function valueAt(position, scaleTop): number
+			-- range is { lowest, highest }, from bounds
+			local function valueAt(position, range): number
 				local y = (position.Y - area.AbsolutePosition.Y) / math.max(area.AbsoluteSize.Y, 1)
-				return (1 - math.clamp(y, 0, 1)) * scaleTop
+				return range[2] - math.clamp(y, 0, 1) * (range[2] - range[1])
 			end
 
 			local drawn = scope:Child()
@@ -109,42 +117,67 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 
 			-- Only recreate handles if the count changes, or dragging breaks
 			local handles, handleScope = {}, scope:Child()
+			-- While a keypoint is dragged, the graph keeps its range, so the keypoint stays under the pointer
+			local dragRange, dragInput
+			local draw
+
+			--- Selects a keypoint and drags it with input until it's released
+			local function startDrag(index: number, input: InputObject)
+				selected:set(index)
+				if dragInput == input then
+					return
+				end
+				dragInput, dragRange = input, if isColor then nil else bounds(points:get())
+				Input.drag(handleScope, input, function(position)
+					local changes = { Time = timeAt(position) } :: any
+					if not isColor then
+						changes.Value = valueAt(position, dragRange)
+					end
+					update(index, changes)
+				end, function()
+					dragInput, dragRange = nil, nil
+					draw()
+				end)
+			end
+
+			--- Replaces the handles with count new ones, and stops any drag
 			local function createHandles(count)
 				handleScope:Clear()
 				handles = {}
+				dragInput, dragRange = nil, nil
 				for index = 1, count do
+					-- Larger than what it shows, so it's easy to press on a touch screen
 					local handle = New(handleScope, "TextButton", {
 						AnchorPoint = Vector2.new(0.5, 0.5),
-						BackgroundTransparency = 0,
-						Size = if isColor then UDim2.fromOffset(10, height + 8) else UDim2.fromOffset(12, 12),
+						Size = if isColor then UDim2.fromOffset(HANDLE, height + 8) else UDim2.fromOffset(HANDLE, HANDLE),
 						ZIndex = 4,
 						Parent = area,
 						On = {
 							InputBegan = function(input)
-								if not Input.isPrimary(input) then
-									return
+								if Input.isPrimary(input) then
+									startDrag(index, input)
 								end
-								selected:set(index)
-								local scaleTop = top:get()
-								Input.drag(handleScope, input, function(position)
-									local changes = { Time = timeAt(position) } :: any
-									if not isColor then
-										changes.Value = valueAt(position, scaleTop)
-									end
-									update(index, changes)
-								end)
 							end,
 						},
 					})
-					Corner(handleScope, handle, if isColor then "Small" else "Full")
+					local dot = New(handleScope, "Frame", {
+						AnchorPoint = Vector2.new(0.5, 0.5),
+						BackgroundTransparency = 0,
+						Position = UDim2.fromScale(0.5, 0.5),
+						Size = if isColor then UDim2.new(0, 10, 1, 0) else UDim2.fromOffset(DOT, DOT),
+						Parent = handle,
+					})
+					Corner(handleScope, dot, if isColor then "Small" else "Full")
 					handles[index] = {
 						Button = handle,
-						Stroke = New(handleScope, "UIStroke", { Thickness = 2, Parent = handle }),
+						Dot = dot,
+						Stroke = New(handleScope, "UIStroke", { Thickness = 2, Parent = dot }),
 					}
 				end
 			end
 
-			local function draw()
+			--- Draws the keypoints and the lines between them, in the range being dragged in or else one that fits
+			draw = function()
 				local list = points:get()
 				if #handles ~= #list then
 					createHandles(#list)
@@ -153,14 +186,21 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 				if gradient then
 					gradient.Color = toSequence(list, true)
 				end
+				-- ColorSequence values are colors, which have no range
+				local lowest, span = 0, 1
+				if not isColor then
+					local range = dragRange or bounds(list)
+					lowest, span = range[1], range[2] - range[1]
+				end
 				local previous
 				for index, point in list do
 					local x = point.Time * WIDTH
-					local y = if isColor then height / 2 else height * (1 - point.Value / top:get())
+					local y = if isColor then height / 2 else height * (1 - (point.Value - lowest) / span)
 					if not isColor then
-						local envelope = point.Envelope / top:get() * height
+						local envelope = point.Envelope / span * height
 						if envelope > 0 then
-							line(Vector2.new(x, y - envelope), Vector2.new(x, y + envelope), "TextDisabled", 1)
+							local from, to = math.max(0, y - envelope), math.min(height, y + envelope)
+							line(Vector2.new(x, from), Vector2.new(x, to), "TextDisabled", 1)
 						end
 						if previous then
 							line(previous, Vector2.new(x, y), "Accent", 2)
@@ -169,7 +209,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 					end
 					local handle = handles[index]
 					handle.Button.Position = UDim2.fromOffset(x, y)
-					handle.Button.BackgroundColor3 = if isColor then point.Value else Theme.color("Surface"):get()
+					handle.Dot.BackgroundColor3 = if isColor then point.Value else Theme.color("Surface"):get()
 					handle.Stroke.Color = Theme.color(if index == selected:get() then "Accent" else "TextDisabled"):get()
 				end
 			end
@@ -179,9 +219,26 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 			draw()
 
 			scope:Connect(area.InputBegan, function(input)
-				if not Input.isPrimary(input) then
+				if not Input.isPrimary(input) or dragInput == input then
 					return
 				end
+				-- Fingers are less precise than a mouse, so a tap near a keypoint selects it
+				if input.UserInputType == Enum.UserInputType.Touch then
+					local nearest, distance = nil, TOUCH_REACH
+					for index, handle in handles do
+						local center = handle.Button.AbsolutePosition + handle.Button.AbsoluteSize / 2
+						local offset = Vector2.new(input.Position.X, input.Position.Y) - center
+						local away = if isColor then math.abs(offset.X) else offset.Magnitude
+						if away <= distance then
+							nearest, distance = index, away
+						end
+					end
+					if nearest then
+						startDrag(nearest, input)
+						return
+					end
+				end
+
 				local time = timeAt(input.Position)
 				local new
 				if isColor then
@@ -196,27 +253,34 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 					end
 					new = { Time = time, Value = color }
 				else
-					new = { Time = time, Value = valueAt(input.Position, top:get()), Envelope = 0 }
+					new = { Time = time, Value = valueAt(input.Position, bounds(points:get())), Envelope = 0 }
 				end
 				local list, index = Sequence.add(points:get(), new)
 				if list then
 					selected:set(index)
 					points:set(list)
+				else
+					refusal:set(`A sequence can have at most {Sequence.MAX_POINTS} keypoints`)
 				end
 			end)
 
+			-- The first and last keypoints stay at the start and end, and can't be deleted
+			local isInner = State.computed(scope, { points, selected }, function(list, index)
+				return index > 1 and index < #list
+			end)
 			local function pointState(key)
 				return State.computed(scope, { points, selected }, function(list, index)
 					local point = list[math.min(index, #list)]
 					return point[key] or 0
 				end)
 			end
-			local function field(label, x, key, onChanged)
+			local function field(label, x, key, editable)
 				NumberField(scope, {
 					Decimals = 3,
+					Editable = editable,
 					Label = label,
 					LabelWidth = 54,
-					OnChanged = onChanged or function(number)
+					OnChanged = function(number)
 						update(selected:get(), { [key] = number })
 					end,
 					Props = {
@@ -227,7 +291,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 					Value = pointState(key),
 				})
 			end
-			field("Time", 20, "Time")
+			field("Time", 20, "Time", isInner)
 			if isColor then
 				Button(scope, {
 					OnActivated = function()
@@ -245,27 +309,49 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 				})
 			else
 				field("Value", 146, "Value")
-				field("Envelope", 272, "Envelope", function(number)
-					local point = points:get()[selected:get()]
-					update(selected:get(), { Envelope = math.clamp(number, 0, point.Value) })
-				end)
+				field("Envelope", 272, "Envelope")
 			end
 			Button(scope, {
 				OnActivated = function()
-					local index = selected:get()
-					local list = Sequence.remove(points:get(), index)
-					if list ~= points:get() then
-						selected:set(index - 1)
-						points:set(list)
+					if not isInner:get() then
+						refusal:set("The first and last keypoints can't be deleted")
+						return
 					end
+					local index = selected:get()
+					selected:set(index - 1)
+					points:set(Sequence.remove(points:get(), index))
 				end,
 				Props = {
 					AnchorPoint = Vector2.new(1, 0),
 					Position = UDim2.new(1, -20, 0, height + 24),
 					Size = UDim2.fromOffset(62, Theme.Control),
 					Text = "Delete",
+					TextColor3 = State.computed(scope, { isInner, Theme.Mode }, function(canDelete)
+						return Theme.color(if canDelete then "Text" else "TextDisabled"):get()
+					end),
 					Parent = body,
 				},
+			})
+
+			-- Says how to add keypoints, or why the last action did nothing
+			scope:Add(points:onChange(function()
+				refusal:set("")
+			end))
+			scope:Add(selected:onChange(function()
+				refusal:set("")
+			end))
+			Label(scope, {
+				Position = UDim2.fromOffset(20, height + 54),
+				Size = UDim2.fromOffset(WIDTH, 18),
+				Text = State.computed(scope, { refusal }, function(text)
+					local target = if isColor then "gradient" else "graph"
+					return if text ~= "" then text else `Click or tap the {target} to add a keypoint`
+				end),
+				TextColor3 = State.computed(scope, { refusal, Theme.Mode }, function(text)
+					return Theme.color(if text ~= "" then "Warning" else "TextMuted"):get()
+				end),
+				TextSize = Theme.Text.Small,
+				Parent = body,
 			})
 		end,
 	})

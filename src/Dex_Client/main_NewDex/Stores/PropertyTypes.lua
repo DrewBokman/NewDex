@@ -177,6 +177,17 @@ function PropertyTypes.isTextEditable(valueType): boolean
 	return NUMBERS[name] or name == "string" or name == "Content" or PropertyTypes.PARSE[name] ~= nil
 end
 
+--- The item of an enum whose name is the text, ignoring case and spaces, or nil
+local function enumItem(enum, text: string)
+	local wanted = string.lower((string.gsub(text, "%s", "")))
+	for _, item in enum:GetEnumItems() do
+		if string.lower(item.Name) == wanted then
+			return item
+		end
+	end
+	return nil
+end
+
 local function numbers(text: string, count: number): { number }?
 	local result = {}
 	for part in string.gmatch(text, "[^,%s{}%[%]]+") do
@@ -221,13 +232,40 @@ PropertyTypes.PARSE = {
 		return NumberRange.new(table.unpack(values))
 	end,
 	Color3 = fromNumbers(3, Color3.fromRGB),
+	-- The text format shows: a family, then optionally a weight and a style. The family can be a font's
+	-- name, an Enum.Font name or the URI of a family file. A weight or style left out stays as the family's.
+	Font = function(text: string)
+		local parts = string.split(text, ",")
+		local family = string.match(parts[1], "^%s*(.-)%s*$") :: string
+		if family == "" or #parts > 3 then
+			return nil
+		end
+		local base
+		if string.find(family, "://", 1, true) then
+			base = Font.new(family)
+		else
+			local legacy = enumItem(Enum.Font, family)
+			local ok, font = false, nil
+			if legacy then
+				ok, font = pcall(Font.fromEnum, legacy)
+			end
+			base = if ok then font else Font.fromName((string.gsub(family, "%s", "")))
+		end
+		local weight = if parts[2] then enumItem(Enum.FontWeight, parts[2]) else base.Weight
+		local style = if parts[3] then enumItem(Enum.FontStyle, parts[3]) else base.Style
+		if not weight or not style then
+			return nil
+		end
+		return Font.new(base.Family, weight, style)
+	end,
 }
 
---- Returns nil if the text isn't valid
+--- Returns nil if the text isn't valid. A number alone is an asset id in asset properties (valueType.Asset)
+--- and in Content.
 function PropertyTypes.parse(valueType, text: string)
 	local name = valueType.Name
 	if name == "string" then
-		return text
+		return if valueType.Asset and string.match(text, "^%d+$") then `rbxassetid://{text}` else text
 	elseif NUMBERS[name] then
 		return tonumber(text)
 	elseif name == "Content" then
@@ -240,10 +278,50 @@ function PropertyTypes.parse(valueType, text: string)
 	return parse and parse(text)
 end
 
---- Rounds numbers to the given decimals
-function PropertyTypes.format(valueType, value, decimals: number): string
+--- The number in single precision, as Roblox keeps most numbers in values like Vector3
+local function toSingle(value: number): number
+	return (string.unpack("<f", string.pack("<f", value)))
+end
+
+--[[
+	The shortest text that reads back as the same number, written out plainly (12.5) unless it's very
+	large or small (1.5e-30). A number that single precision can hold only needs to read back as it in
+	single precision, so 0.3 kept as a single isn't shown as 0.300000012.
+]]
+local function precise(value: number): string
+	if value ~= value or math.abs(value) == math.huge then
+		return tostring(value)
+	end
+	local isSingle = math.abs(value) <= 3.4e38 and toSingle(value) == value
+	local function readsBack(text: string): boolean
+		local parsed = tonumber(text) :: number
+		return parsed == value or (isSingle and toSingle(parsed) == value)
+	end
+	if math.abs(value) < 1e15 then
+		for decimals = 0, 17 do
+			local text = string.format(`%.{decimals}f`, value)
+			if readsBack(text) then
+				return if text == "-0" then "0" else text
+			end
+		end
+	end
+	for digits = 1, 17 do
+		local text = string.format(`%.{digits}g`, value)
+		if readsBack(text) then
+			return text
+		end
+	end
+	return string.format("%.17g", value)
+end
+
+--- Rounds numbers to the given decimals. Without decimals, numbers are shown in full, so the text can be
+--- edited without changing the parts that are left alone.
+function PropertyTypes.format(valueType, value, decimals: number?): string
 	local name = valueType.Name
 	local function number(input: number): string
+		if not decimals then
+			return precise(input)
+		end
 		local text = string.format(`%.{math.clamp(decimals, 0, 10)}f`, input)
 		if string.find(text, ".", 1, true) then
 			text = string.gsub(string.gsub(text, "0+$", ""), "%.$", "")
@@ -289,8 +367,54 @@ function PropertyTypes.format(valueType, value, decimals: number): string
 		return join(origin.X, origin.Y, origin.Z, direction.X, direction.Y, direction.Z)
 	elseif name == "Font" then
 		return `{string.match(value.Family, "([^/]+)%.json$") or value.Family}, {value.Weight.Name}, {value.Style.Name}`
+	elseif name == "NumberSequence" then
+		-- The editor shows the curve, so only how it starts and ends
+		local keypoints = value.Keypoints
+		local first, last = keypoints[1].Value, keypoints[#keypoints].Value
+		for _, keypoint in keypoints do
+			if keypoint.Value ~= first then
+				return `{#keypoints} keypoints, {number(first)} to {number(last)}`
+			end
+		end
+		return number(first)
+	elseif name == "ColorSequence" then
+		-- The swatch shows the colors
+		local keypoints = value.Keypoints
+		for _, keypoint in keypoints do
+			if keypoint.Value ~= keypoints[1].Value then
+				return `{#keypoints} colors`
+			end
+		end
+		return PropertyTypes.format({ Name = "Color3", Category = "DataType" }, keypoints[1].Value, decimals)
 	end
 	return tostring(value)
+end
+
+-- What to type for each type that text is parsed into
+local HINTS = {
+	Vector2 = "Enter 2 numbers, like 0, 0",
+	Vector3 = "Enter 3 numbers, like 0, 5, 0",
+	UDim = "Enter a scale and an offset, like 0.5, 0",
+	UDim2 = "Enter 4 numbers: X scale, X offset, Y scale, Y offset",
+	CFrame = "Enter 3 numbers for a position, or all 12 numbers",
+	Rect = "Enter 4 numbers: min X, min Y, max X, max Y",
+	Ray = "Enter 6 numbers: the origin, then the direction",
+	NumberRange = "Enter a minimum and a maximum that isn't smaller, like 0, 10",
+	Color3 = "Enter red, green and blue from 0 to 255, like 255, 128, 0",
+	Font = "Enter a font, a weight and a style, like SourceSansPro, Bold, Italic",
+}
+
+--- The name of a class or type after "a" or "an", like "an Attachment"
+function PropertyTypes.withArticle(name: string): string
+	return if string.match(name, "^[AEIOaeio]") then `an {name}` else `a {name}`
+end
+
+--- Says what text a type takes, for when what was typed can't be read
+function PropertyTypes.hint(valueType): string
+	if NUMBERS[valueType.Name] then
+		return "Enter a number"
+	end
+	return HINTS[valueType.Name] or `That isn't a valid {valueType.Name}`
 end
 
 return PropertyTypes

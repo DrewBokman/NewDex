@@ -25,16 +25,27 @@ why the spy records what it can by itself and lets the game report the rest.
 ## Using it
 
 - **Record** turns recording on and off. Recording only runs while the window is open.
-- **All / To server / To client** filters calls by direction. **Mine** hides calls other players sent to the server.
-- **Filter by remote** matches the remote's path.
-- Right-click a call to **show only this remote**, to **ignore this remote**, or to stop ignoring
-  remotes.
+- **All / To server / To client** filters calls by direction. **Mine** hides calls other players
+  sent, and calls the server sent to other players.
+- **Filter by remote** matches the remote's path, written as code or as the Explorer shows it
+  (`ReplicatedStorage.Remotes.Hit`), and the remote's name.
+- Right-click or touch and hold a call to **show only this remote**, to **ignore this remote**, or
+  to stop ignoring remotes. **Show only this remote** shows that remote exactly, until you edit the
+  filter text.
+- Ignoring a remote and **Mine** also stop the server from sending you those calls, so they don't
+  use up your share of `MaxCallsPerSecond`.
+- While the pointer is on the list, new calls wait so the list doesn't move under it, and the
+  bottom line counts them.
 - The bottom line counts the calls shown, the calls the server dropped because of
   `MaxCallsPerSecond`, and the remotes you ignored.
+- Times are the server's time, with milliseconds, so calls recorded on the server and on your
+  client are in order.
 - The detail pane shows each argument's type. Arguments are written as Luau: instances as paths
   such as `game:GetService("ReplicatedStorage").Remote`, and values such as Vector3, CFrame and
   Color3 as constructors. Large tables are shortened (`MaxDepth`, `MaxEntries`), long strings are
   cut at 400 characters, and cycles are marked.
+- The code for a call sent to a client says to run it on the server, and passes the player to
+  `FireClient`.
 
 ## Costs and caveats
 
@@ -46,15 +57,18 @@ why the spy records what it can by itself and lets the game report the rest.
   remote's queue: on the server for calls from clients, and on your client for calls to you. This
   only happens with the spy open, and only to remotes no script listened to yet.
 - Arguments are written as text on the server before they're sent, so instances that only
-  exist on the server still show as paths. An argument longer than 2,000 characters, or past
-  8,000 characters for the whole call, is replaced by a note. Your client makes the code that
-  repeats a call, so it isn't sent twice. Calls are only written out while a watcher has room
-  for them.
+  exist on the server still show as paths. At most 50 arguments and 8,000 characters of them are
+  kept for each call, and the code says how many were left out. An argument longer than 2,000
+  characters is replaced by a note. Your client makes the code that repeats a call, so it isn't
+  sent twice.
 - Text from a call, such as an instance's name, is never placed so that it could end a comment
   in the code shown. Copying the code doesn't run anything hidden in an argument.
-- A watcher whose rank no longer allows the Remote Spy stops getting calls.
-- Each watcher gets at most `MaxCallsPerSecond` calls per second, sent every 0.1 seconds. The rest
-  are counted as dropped.
+- A watcher whose rank no longer allows the Remote Spy stops getting calls, and the window says so.
+- Each watcher gets at most `MaxCallsPerSecond` calls and 100,000 characters of calls per second,
+  sent every 0.1 seconds. The rest are counted as dropped. Calls are only written out while a
+  watcher has room for them this second.
+- Events the game reports with `Log` aren't shown twice to the player who got them: their client
+  already records them.
 - The window keeps the last 1000 calls.
 
 ## Compared with the old Adonis Remote Spy

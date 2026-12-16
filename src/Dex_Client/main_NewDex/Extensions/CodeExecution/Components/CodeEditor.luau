@@ -5,6 +5,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Dex = script:FindFirstAncestor("main_NewDex")
 
+local CodeText = require(script.Parent.CodeText)
 local Colors = require(script.Parent.Parent.Colors)
 local CompletionPopup = require(script.Parent.CompletionPopup)
 local Corner = require(Dex.Components.Corner)
@@ -15,42 +16,13 @@ local State = require(Dex.Core.State)
 local Theme = require(Dex.Theme)
 
 local FONT = Enum.Font.Code
-local INDENT = "    "
+local INDENT = CodeText.INDENT
 local PADDING = 6
 local GUTTER = 46
 local MAX_HIGHLIGHTED = 20000 -- Rich text gets too long for a label after this
 local MAX_UNDERLINES = 200
--- Indent after lines ending in these
-local OPENERS = { "then%s*$", "do%s*$", "else%s*$", "repeat%s*$", "function%s*[%w_%.:]*%s*%b()%s*$", "[{%(%[]%s*$" }
 
--- Returns what was removed, what was inserted, and where
-local function difference(old: string, new: string): (string, string, number)
-	local limit = math.min(#old, #new)
-	local prefix = 0
-	while prefix < limit and string.byte(old, prefix + 1) == string.byte(new, prefix + 1) do
-		prefix += 1
-	end
-	local suffix = 0
-	while
-		suffix < limit - prefix
-		and string.byte(old, #old - suffix) == string.byte(new, #new - suffix)
-	do
-		suffix += 1
-	end
-	return string.sub(old, prefix + 1, #old - suffix), string.sub(new, prefix + 1, #new - suffix), prefix + 1
-end
-
--- Returns line, column and line start
-local function locate(text: string, position: number): (number, number, number)
-	local line, lineStart = 1, 1
-	local index = string.find(text, "\n", 1, true)
-	while index and index < position do
-		line += 1
-		lineStart = index + 1
-		index = string.find(text, "\n", index + 1, true)
-	end
-	return line, position - lineStart + 1, lineStart
-end
+local locate = CodeText.locate
 
 local function countLines(text: string): number
 	local _, count = string.gsub(text, "\n", "")
@@ -60,6 +32,8 @@ end
 --[[
 	options: Text (State), Diagnostics, Complete(text, cursor, explicit), Overlay, TextSize, OnCaret(line, column),
 		OnSave, OnRun, Props
+	Keys: Tab and Shift+Tab indent and outdent the selected lines, Ctrl+/ comments them, Ctrl+Z undoes and
+	Ctrl+Y or Ctrl+Shift+Z redoes, Ctrl+Space suggests, Ctrl+S saves, and Ctrl+Enter or F5 runs.
 	Returns { Container, Box, GoTo(line, column) }
 ]]
 return function(scope, options)
@@ -109,9 +83,18 @@ return function(scope, options)
 		Parent = container,
 	})
 	local content = New(scope, "Frame", { Parent = scroller })
+	-- Light's hover color is too close to the field to see, so the line uses the press color there
 	local currentLine = New(scope, "Frame", {
-		BackgroundColor3 = Theme.color("Hover"),
-		BackgroundTransparency = 0.5,
+		BackgroundColor3 = State.computed(
+			scope,
+			{ Theme.Mode, Theme.color("Hover"), Theme.color("Press") },
+			function(mode, hover, press)
+				return if mode == "Light" then press else hover
+			end
+		),
+		BackgroundTransparency = State.computed(scope, { Theme.Mode }, function(mode)
+			return if mode == "Light" then 0.3 else 0.5
+		end),
 		Size = UDim2.new(1, 0, 0, 0),
 		Visible = false,
 		Parent = content,
@@ -287,9 +270,30 @@ return function(scope, options)
 
 	local suggestions = nil -- { Items, From } while the popup is open
 	local lastCursor = 1 -- Before focus was lost
+	-- Arrow keys and focusing move the caret, so this is where it's being put back
+	local navigatingTo = nil
+
+	--- Focuses the box with the caret at position. The caret might move elsewhere first, which is ignored.
+	local function refocus(position: number)
+		navigatingTo, lastCursor = position, position
+		box:CaptureFocus()
+		box.CursorPosition = position
+		task.delay(0.1, function()
+			-- In case it never moved
+			if navigatingTo == position then
+				navigatingTo = nil
+			end
+		end)
+	end
+
 	local accept
 	local popup = CompletionPopup(scope, options.Overlay, function(item)
 		accept(item)
+	end, function()
+		-- A press on the list that didn't pick a suggestion, such as scrolling it, gives the focus back
+		if suggestions and not box:IsFocused() and not scope:IsDestroyed() then
+			refocus(lastCursor)
+		end
 	end)
 
 	local function closePopup()
@@ -317,11 +321,12 @@ return function(scope, options)
 		)
 	end
 
-	-- Text we set ourselves. A flag doesn't work with deferred signals.
+	-- Text we set ourselves. A flag doesn't work with deferred signals. Only the last text set is kept: the
+	-- handler reads the text the box has when it runs, so earlier ones would never match and stay forever.
 	local expected = {}
 	local function setText(value: string)
 		if box.Text ~= value then
-			expected[value] = true
+			expected = { [value] = true }
 			box.Text = value
 		end
 	end
@@ -333,6 +338,9 @@ return function(scope, options)
 		box.CursorPosition = from + #replacement
 	end
 
+	-- Dex's own edits record the text before them here, and edits from the box are recorded as they're seen
+	local history = CodeText.history()
+
 	accept = function(chosen)
 		local current = suggestions
 		local item = chosen or popup.Selected()
@@ -340,22 +348,26 @@ return function(scope, options)
 		if not current or not item then
 			return
 		end
-		-- Clicking loses focus, so there's no caret
+		-- Clicking takes the focus, so there's no caret
 		local cursor = if box.CursorPosition > 0 then box.CursorPosition else lastCursor
-		replace(item.From or current.From, cursor, item.Insert or item.Label)
+		local from, insert = item.From or current.From, item.Insert or item.Label
+		history:Record(box.Text, cursor)
+		replace(from, cursor, insert)
 		if not box:IsFocused() then
-			cursor = box.CursorPosition
-			box:CaptureFocus()
-			box.CursorPosition = cursor
+			refocus(from + #insert)
 		end
 	end
 
 	local previousText = ""
+	-- The caret while the box showed previousText, which is where it was before an edit
+	local caretBefore = 0
+	-- From an undo or redo until the check after it, so a change that the key makes isn't recorded
+	local applyingHistory = false
 	-- Ignore tabs typed before this time, the key was already handled
 	local swallowTabUntil = 0
 	local function onTextChanged()
 		local source = box.Text
-		local removed, inserted, at = difference(previousText, source)
+		local removed, inserted, at = CodeText.difference(previousText, source)
 		if string.find(source, "[\t\r]") then
 			-- Tabs to spaces
 			local cursor = box.CursorPosition
@@ -386,6 +398,17 @@ return function(scope, options)
 			return
 		end
 		if inserted == "\n" and removed == "" then
+			-- With the caret at the end of a line, the next character is a line break too
+			at = CodeText.newlineAt(source, box.CursorPosition, caretBefore, at)
+			-- A suggestion that is the word already typed, as Ctrl+Space can show, would change nothing
+			local item = suggestions and popup.Selected()
+			local isTyped = item ~= nil
+				and not item.Insert
+				and not item.From
+				and item.Label == string.sub(old, suggestions.From, at - 1)
+			if isTyped then
+				closePopup()
+			end
 			if suggestions then
 				-- Enter picks the suggestion
 				setText(old)
@@ -397,21 +420,28 @@ return function(scope, options)
 				box.CursorPosition = at
 				return -- Ctrl+Enter runs instead
 			end
+			if not applyingHistory then
+				history:Record(old, at)
+			end
 			-- Auto indent
 			local _, _, lineStart = locate(source, at)
-			local line = string.sub(source, lineStart, at - 1)
-			local indentation = string.match(line, "^[ ]*")
-			for _, pattern in OPENERS do
-				if string.find(line, pattern) then
-					indentation ..= INDENT
-					break
-				end
-			end
+			local indentation = CodeText.indentAfter(string.sub(source, lineStart, at - 1))
 			if indentation ~= "" then
 				replace(at + 1, at + 1, indentation)
 			end
 			closePopup()
 			return
+		end
+
+		if source ~= old and not applyingHistory then
+			-- Typing or erasing a word is one step
+			local edit = nil
+			if removed == "" and string.find(inserted, "^[%w_]$") then
+				edit = { Kind = "Type", At = at }
+			elseif inserted == "" and #removed == 1 then
+				edit = { Kind = "Erase", At = at }
+			end
+			history:Record(old, if caretBefore > 0 then caretBefore else at, edit)
 		end
 
 		-- Suggest while typing a word or erasing
@@ -423,22 +453,29 @@ return function(scope, options)
 		end
 	end
 	scope:Connect(box:GetPropertyChangedSignal("Text"), onTextChanged)
-	-- Arrow keys also move the caret, so this puts it back
-	local navigatingTo = nil
 	scope:Connect(box:GetPropertyChangedSignal("CursorPosition"), function()
+		-- After the text handler, which might still have to see the edit that moved the caret
+		task.defer(function()
+			if box.CursorPosition > 0 and box.Text == previousText then
+				caretBefore = box.CursorPosition
+			end
+		end)
 		if navigatingTo then
 			if box.CursorPosition == navigatingTo then
 				navigatingTo = nil
+				-- The caret's back, or was put after a suggestion: show its line again
+				followCaret()
 			end
 			return -- Don't close suggestions for this
 		end
-		if box.CursorPosition > 0 then
-			lastCursor = box.CursorPosition
+		local cursor = box.CursorPosition
+		if cursor > 0 then
+			lastCursor = cursor
 		end
 		followCaret()
-		-- This can run before the text handler if signals are deferred
-		if suggestions and box.Text == previousText then
-			local cursor = box.CursorPosition
+		-- This can run before the text handler if signals are deferred. Without focus there's no caret:
+		-- pressing a suggestion takes the focus, and closing the list here would lose the click.
+		if suggestions and cursor > 0 and box.Text == previousText then
 			local word = string.sub(box.Text, suggestions.From, cursor - 1)
 			if cursor < suggestions.From or string.find(word, "[^%w_]") then
 				closePopup()
@@ -446,9 +483,9 @@ return function(scope, options)
 		end
 	end)
 	scope:Connect(box.FocusLost, function()
-		-- Clicking a suggestion loses focus before the click registers
+		-- Pressing a suggestion takes the focus before the click registers, so wait while it's pressed
 		task.delay(0.4, function()
-			if not box:IsFocused() and not scope:IsDestroyed() then
+			if not box:IsFocused() and not scope:IsDestroyed() and not popup.IsPressed() then
 				closePopup()
 			end
 		end)
@@ -458,9 +495,7 @@ return function(scope, options)
 		local source = box.Text
 		local cursor = box.CursorPosition
 		local anchor = if box.SelectionStart > 0 then box.SelectionStart else cursor
-		local first, last = math.min(anchor, cursor), math.max(anchor, cursor)
-		local _, _, start = locate(source, first)
-		local finish = string.find(source, "\n", last, true) or (#source + 1)
+		local start, finish = CodeText.lineRange(source, anchor, cursor)
 		local block = string.sub(source, start, finish - 1)
 		local commented = true
 		for line in string.gmatch(block .. "\n", "([^\n]*)\n") do
@@ -477,7 +512,69 @@ return function(scope, options)
 			return (string.gsub(line, "^(%s*)", "%1-- ", 1)) .. "\n"
 		end)
 		changed = string.sub(changed, 1, -2)
+		history:Record(source, cursor)
 		replace(start, finish, changed)
+	end
+
+	--[[
+		Indents the lines from anchor to cursor in source by a level, or with outdent, removes up to a level.
+		A selection stays selected, covering whole lines. A caret stays at the same place in its line.
+	]]
+	local function indent(source: string, anchor: number, cursor: number, outdent: boolean)
+		local start, finish = CodeText.lineRange(source, anchor, cursor)
+		local changed, firstChange = CodeText.indentLines(string.sub(source, start, finish - 1), outdent)
+		local result = string.sub(source, 1, start - 1) .. changed .. string.sub(source, finish)
+		history:Record(source, cursor)
+		closePopup()
+		setText(result)
+		box.SelectionStart = -1
+		if anchor == cursor then
+			box.CursorPosition = math.max(start, cursor + firstChange)
+			return
+		end
+		local stop = start + #changed
+		local caret, other = stop, start
+		if cursor < anchor then
+			caret, other = start, stop
+		end
+		box.CursorPosition = caret
+		-- Selected after the box types its tab, if it does, so the tab doesn't replace the lines
+		task.defer(function()
+			if not scope:IsDestroyed() and box.Text == result then
+				box.CursorPosition = caret
+				box.SelectionStart = other
+			end
+		end)
+	end
+
+	--[[
+		Undoes the last step, or redoes the last one undone. The key might also type a letter, or make the box
+		change the text itself, so the text is set again after that.
+	]]
+	local function applyHistory(redo: boolean)
+		local cursor = if box.CursorPosition > 0 then box.CursorPosition else lastCursor
+		local source, caret
+		if redo then
+			source, caret = history:Redo(previousText, cursor)
+		else
+			source, caret = history:Undo(previousText, cursor)
+		end
+		local target, targetCaret = source or previousText, caret or cursor
+		local changes = source ~= nil or box.Text ~= target
+		closePopup()
+		applyingHistory = true
+		setText(target)
+		if changes then
+			box.SelectionStart = -1
+			box.CursorPosition = targetCaret
+		end
+		task.defer(function()
+			applyingHistory = false
+			if not scope:IsDestroyed() and box.Text ~= target then
+				setText(target)
+				box.CursorPosition = targetCaret
+			end
+		end)
 	end
 
 	scope:Connect(UserInputService.InputBegan, function(input)
@@ -504,16 +601,26 @@ return function(scope, options)
 		elseif key == Enum.KeyCode.Tab then
 			-- The box might type a tab before or after this, or not at all
 			swallowTabUntil = os.clock() + 0.3
-			local cursor = box.CursorPosition
-			if cursor > 1 and string.sub(box.Text, cursor - 1, cursor - 1) == "\t" then
-				replace(cursor - 1, cursor, "")
-				cursor -= 1
-				swallowTabUntil = 0
+			local source, cursor, anchor = box.Text, box.CursorPosition, box.SelectionStart
+			if source ~= previousText then
+				-- It typed it already, maybe over a selection
+				local removed, inserted, at = CodeText.difference(previousText, source)
+				if inserted == "\t" then
+					source, cursor, anchor = previousText, at + #removed, if removed ~= "" then at else -1
+					swallowTabUntil = 0
+				end
 			end
-			if suggestions then
+			local selects, outdent = anchor > 0 and anchor ~= cursor, Input.isShiftDown()
+			if suggestions and not selects and not outdent then
+				setText(source)
+				box.CursorPosition = cursor
 				accept()
+			elseif selects or outdent then
+				indent(source, if selects then anchor else cursor, cursor, outdent)
 			else
-				replace(cursor, cursor, INDENT)
+				history:Record(source, cursor)
+				setText(string.sub(source, 1, cursor - 1) .. INDENT .. string.sub(source, cursor))
+				box.CursorPosition = cursor + #INDENT
 			end
 		elseif key == Enum.KeyCode.F5 then
 			if options.OnRun then
@@ -540,6 +647,11 @@ return function(scope, options)
 					end
 					toggleComment()
 				end)
+			elseif key == Enum.KeyCode.Z then
+				-- Ctrl+Shift+Z redoes, like Ctrl+Y
+				applyHistory(Input.isShiftDown())
+			elseif key == Enum.KeyCode.Y then
+				applyHistory(true)
 			end
 		end
 	end)
@@ -548,8 +660,12 @@ return function(scope, options)
 		-- Another script was opened
 		if box.Text ~= value then
 			closePopup()
-			expected[value] = true
-			box.Text = value
+			history:Clear()
+			-- Tabs to spaces here: the text handler would record that as an edit, which undo could take back to
+			-- the last script
+			local fixed = string.gsub(string.gsub(value, "\r", ""), "\t", INDENT)
+			expected = { [fixed] = true }
+			box.Text = fixed
 		end
 	end))
 	previousText = box.Text

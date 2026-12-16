@@ -1,11 +1,16 @@
 local Dex = script:FindFirstAncestor("main_NewDex")
 
 local Button = require(Dex.Components.Button)
+local CodeAssist = require(script.Parent.Stores.CodeAssist)
 local CodeEditor = require(script.Parent.Components.CodeEditor)
 local Confirm = require(script.Parent.Confirm)
+local Corner = require(Dex.Components.Corner)
 local Dialog = require(Dex.Components.Dialog)
+local Draft = require(script.Draft)
 local IconButton = require(Dex.Components.IconButton)
 local Label = require(Dex.Components.Label)
+local Layout = require(script.Layout)
+local Menu = require(Dex.Components.Menu)
 local New = require(Dex.Core.New)
 local Rows = require(script.Rows)
 local SegmentedControl = require(Dex.Components.SegmentedControl)
@@ -14,20 +19,23 @@ local TextField = require(Dex.Components.TextField)
 local Theme = require(Dex.Theme)
 local VirtualList = require(Dex.Components.VirtualList)
 
-local TOOLBAR = 38
-local SIDEBAR = 180
-local PROBLEMS = 96
-local STATUS = 22
 local LINT_DELAY = 0.15 -- Seconds without typing before the code is linted
 local CHECK_DELAY = 0.8 -- Seconds without typing before the server compiles the code
 local NEW_SCRIPT = 'print("Hello world!")\n'
+local LIST_TOP = 38 -- Where the saved scripts start in the sidebar, below its search field
+local LOAD_FAILURE = 88 -- Height of why the saved scripts couldn't be loaded (3 lines), with a Retry button
 
---- Incoming is a State, set it to { Code } to open code as a new script
+--[[
+	Builds the Script Editor in content. context has Scripts, Executor, CodeAssist, View (where code runs),
+	Views (where it can run), Open (a State of whether the window is open), Overlay, ShowConsole(), Incoming
+	(a State: set it to { Code } to open code as a new script) and, where Dex has it, AddUnloadCheck(check).
+]]
 return function(scope, content: Frame, context)
 	local scripts, executor, assist = context.Scripts, context.Executor, context.CodeAssist
 	local view = context.View
 
-	-- Name is nil if it was never saved
+	-- Name is nil if it was never saved. Saved is the code as it was opened or last saved: the code is
+	-- unsaved while it differs.
 	local current = State.value({ Name = nil, Saved = NEW_SCRIPT })
 	local code = State.value(NEW_SCRIPT)
 	local dirty = State.computed(scope, { current, code }, function(script, source)
@@ -45,9 +53,13 @@ return function(scope, content: Frame, context)
 		end)
 		return all
 	end)
+	-- Why code last failed to run, shown in the status bar until the code changes
+	local runFailure = State.value(nil)
 	local caret = State.value("Ln 1, Col 1")
 	local busy = State.value(false)
 	local filter = State.value("")
+	-- Whether the saved scripts are beside the code. If not, listOpen is whether they're open over it.
+	local sideBySide, listOpen = State.value(true), State.value(false)
 
 	scope:Add(context.Open:observe(function(open)
 		if open then
@@ -56,11 +68,16 @@ return function(scope, content: Frame, context)
 	end))
 
 	local lintScope = scope:Child()
+	-- The globals the code assigns, from the last lint, so completion can suggest those assigned further down
+	local lastGlobals = nil
 	scope:Add(code:observe(function(source)
 		compileProblem:set(nil)
+		runFailure:set(nil)
 		lintScope:Clear()
 		lintScope:Add(task.delay(LINT_DELAY, function()
-			lintProblems:set((assist:Lint(source)))
+			local found, info = assist:Lint(source)
+			lintProblems:set(found)
+			lastGlobals = info and info.Globals
 		end))
 		lintScope:Add(task.delay(CHECK_DELAY, function()
 			local found = assist:CheckSyntax(source, "ScriptEditor")
@@ -68,6 +85,9 @@ return function(scope, content: Frame, context)
 				compileProblem:set(found)
 			end
 		end))
+	end))
+	scope:Add(view:onChange(function()
+		runFailure:set(nil)
 	end))
 
 	local function whenDiscarded(onDiscarded)
@@ -101,10 +121,11 @@ return function(scope, content: Frame, context)
 	-- Asks for a name if it doesn't have one
 	local function save(askName: boolean?)
 		local name = current:get().Name
-		local function store(chosen)
+		-- isNew is true for a name the script wasn't saved under, which the server won't let replace another script
+		local function store(chosen, isNew)
 			busy:set(true)
 			local edited, source = current:get(), code:get()
-			local problem = scripts:Save(chosen, source)
+			local problem = scripts:Save(chosen, source, isNew)
 			busy:set(false)
 			if problem then
 				return problem
@@ -117,13 +138,16 @@ return function(scope, content: Frame, context)
 		end
 		if name and not askName then
 			task.spawn(function()
-				report(store(name))
+				report(store(name, false))
 			end)
 			return
 		end
 		Dialog(scope, context.Overlay, {
 			Title = if name then "Save as" else "Save script",
-			Message = "Saved scripts are kept until you leave this server.",
+			-- Without a server, scripts are only kept by this copy of Dex
+			Message = if table.find(context.Views, "Server")
+				then "Saved scripts are kept until you leave this server."
+				else "Saved scripts are kept until Dex is unloaded.",
 			Fields = { { Key = "Name", Label = "Name", Placeholder = "My script", Default = name } },
 			SubmitText = "Save",
 			OnSubmit = function(values)
@@ -133,7 +157,7 @@ return function(scope, content: Frame, context)
 				elseif chosen ~= name and scripts:Get(chosen) then
 					return "A script with that name already exists."
 				end
-				return store(chosen)
+				return store(chosen, chosen ~= name)
 			end,
 		})
 	end
@@ -195,14 +219,33 @@ return function(scope, content: Frame, context)
 		})
 	end
 
-	local function run(source, name)
+	--[[
+		Asks to run source where the console's switch says, then runs it and opens the console. name is the
+		saved script it comes from. If it can't run, the status bar says why, and when it doesn't compile and
+		is the code being edited, the problem is shown at its line.
+	]]
+	local function run(source: string, name: string?)
 		local where = view:get()
 		if string.match(source, "^%s*$") then
 			return
 		end
 		Confirm(scope, context, source, where, function()
 			context.ShowConsole()
-			task.spawn(executor.Run, executor, source, where, if name then `"{name}"` else "the script editor's code")
+			runFailure:set(nil)
+			task.spawn(function()
+				local ok, reason = executor:Run(source, where, if name then `"{name}"` else "the script editor's code")
+				if ok ~= false or scope:IsDestroyed() then
+					return
+				end
+				reason = if type(reason) == "string" then reason else "It was refused."
+				local isEdited = code:get() == source
+				local problem = if isEdited then CodeAssist.failedRunProblem(source, reason) else nil
+				if problem then
+					compileProblem:set(problem)
+				end
+				local label = if isEdited or not name then "code" else `"{name}"`
+				runFailure:set(`Running {label} on the {string.lower(where)} failed: {reason}`)
+			end)
 		end)
 	end
 
@@ -215,17 +258,84 @@ return function(scope, content: Frame, context)
 		end
 	end))
 
-	local sidebar = New(scope, "Frame", {
-		BackgroundColor3 = Theme.color("Surface"),
-		BackgroundTransparency = 0,
-		Size = UDim2.new(0, SIDEBAR, 1, 0),
+	-- Unsaved code goes to the copy of Dex that replaces this one, such as when Dex is given again. This
+	-- runs while Dex unloads, so nothing it does may stop the rest of the cleanup.
+	local gui = Dex.Parent
+	scope:Add(function()
+		local edited, source = current:get(), code:get()
+		if gui and edited.Saved ~= source then
+			pcall(function()
+				local replacement = Draft.findReplacement(gui)
+				if replacement then
+					Draft.put(replacement, { Code = source, Name = edited.Name, Saved = edited.Saved })
+				end
+			end)
+		end
+	end)
+	-- and this copy opens what the copy it replaced handed over
+	local function takeDraft()
+		local draft = Draft.take(gui)
+		if draft then
+			whenDiscarded(function()
+				current:set({ Name = draft.Name, Saved = draft.Saved })
+				code:set(draft.Code)
+			end)
+		end
+	end
+	if gui then
+		scope:Connect(gui:GetAttributeChangedSignal(Draft.ATTRIBUTE), takeDraft)
+		takeDraft()
+	end
+	if context.AddUnloadCheck then
+		context.AddUnloadCheck(function(): string?
+			if not dirty:get() then
+				return nil
+			end
+			return `The changes to {current:get().Name or "the new script"} haven't been saved.`
+		end)
+	end
+
+	-- The saved scripts: beside the code in a wide editor, or over it when the Scripts button opens them.
+	-- Beside it they're on the window's own background with a divider, over it they're on a panel styled
+	-- like a menu's. It's a button so that clicks on it don't reach the code below.
+	local sidebar = New(scope, "TextButton", {
+		Size = UDim2.new(0, Layout.SIDEBAR, 1, 0),
+		Visible = State.computed(scope, { sideBySide, listOpen }, function(beside, isOpen)
+			return beside or isOpen
+		end),
+		ZIndex = 3,
 		Parent = content,
+	})
+	local panel = New(scope, "Frame", {
+		BackgroundColor3 = Theme.color("SurfaceRaised"),
+		Size = UDim2.fromScale(1, 1),
+		Visible = State.computed(scope, { sideBySide }, function(beside)
+			return not beside
+		end),
+		ZIndex = 0,
+		Parent = sidebar,
+	})
+	Corner(scope, panel, "Large", "Border")
+	Theme.glass(scope, panel, "SurfaceRaised")
+	-- Closes the saved scripts when they're open over the code and the code is clicked
+	local scrim = New(scope, "TextButton", {
+		Visible = State.computed(scope, { sideBySide, listOpen }, function(beside, isOpen)
+			return not beside and isOpen
+		end),
+		ZIndex = 2,
+		Parent = content,
+		On = {
+			Activated = function()
+				listOpen:set(false)
+			end,
+		},
 	})
 	New(scope, "Frame", {
 		BackgroundColor3 = Theme.color("BorderSubtle"),
 		BackgroundTransparency = 0,
 		Position = UDim2.new(1, -1, 0, 0),
 		Size = UDim2.new(0, 1, 1, 0),
+		Visible = sideBySide,
 		Parent = sidebar,
 	})
 	TextField(scope, {
@@ -240,6 +350,7 @@ return function(scope, content: Frame, context)
 	})
 	IconButton(scope, {
 		OnActivated = function()
+			listOpen:set(false)
 			whenDiscarded(function()
 				open(nil, NEW_SCRIPT)
 			end)
@@ -262,9 +373,52 @@ return function(scope, content: Frame, context)
 		return result
 	end)
 	local listArea = New(scope, "Frame", {
-		Position = UDim2.fromOffset(4, TOOLBAR),
-		Size = UDim2.new(1, -8, 1, -TOOLBAR - 4),
+		Position = UDim2.fromOffset(4, LIST_TOP),
+		Size = UDim2.new(1, -8, 1, -LIST_TOP - 4),
 		Parent = sidebar,
+	})
+	-- Why the saved scripts couldn't be loaded, above any saved since, with a way to try again
+	local loadFailure = New(scope, "Frame", {
+		Size = UDim2.new(1, 0, 0, LOAD_FAILURE),
+		Visible = State.computed(scope, { scripts.Failed }, function(problem)
+			return problem ~= nil
+		end),
+		Parent = listArea,
+	})
+	Label(scope, {
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.new(1, -8, 0, 48),
+		Text = State.computed(scope, { scripts.Failed }, function(problem)
+			return if problem then `Couldn't load saved scripts: {problem}` else ""
+		end),
+		TextColor3 = Theme.color("Danger"),
+		TextSize = Theme.Text.Small,
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Parent = loadFailure,
+	})
+	Button(scope, {
+		OnActivated = function()
+			task.spawn(scripts.Load, scripts)
+		end,
+		Props = {
+			Position = UDim2.fromOffset(4, 56),
+			Size = UDim2.fromOffset(64, Theme.Control),
+			Text = "Retry",
+			Parent = loadFailure,
+		},
+	})
+	local listTop = State.computed(scope, { scripts.Failed }, function(problem)
+		return if problem then LOAD_FAILURE else 0
+	end)
+	local listHolder = New(scope, "Frame", {
+		Position = State.computed(scope, { listTop }, function(top)
+			return UDim2.fromOffset(0, top)
+		end),
+		Size = State.computed(scope, { listTop }, function(top)
+			return UDim2.new(1, 0, 1, -top)
+		end),
+		Parent = listArea,
 	})
 	VirtualList(scope, {
 		Items = shown,
@@ -276,6 +430,7 @@ return function(scope, content: Frame, context)
 			Rows.Script(rowScope, item, container, {
 				Current = current,
 				OnOpened = function(entry)
+					listOpen:set(false)
 					if entry.Name ~= current:get().Name then
 						whenDiscarded(function()
 							open(entry.Name, entry.Source)
@@ -287,13 +442,16 @@ return function(scope, content: Frame, context)
 				end,
 			})
 		end,
-		Props = { Size = UDim2.fromScale(1, 1), Parent = listArea },
+		Props = { Size = UDim2.fromScale(1, 1), Parent = listHolder },
 	})
 	Label(scope, {
 		Position = UDim2.fromOffset(8, 8),
 		Size = UDim2.new(1, -16, 0, 40),
-		Text = State.computed(scope, { scripts.Loaded, scripts.List }, function(loaded, list)
-			return if not loaded then "Loading..." elseif #list == 0 then "Saved scripts appear here." else ""
+		Text = State.computed(scope, { scripts.Loaded, scripts.Failed, scripts.List }, function(loaded, failed, list)
+			if failed or #list > 0 then
+				return ""
+			end
+			return if loaded then "Saved scripts appear here." else "Loading..."
 		end),
 		TextColor3 = Theme.color("TextDisabled"),
 		TextSize = Theme.Text.Small,
@@ -302,65 +460,79 @@ return function(scope, content: Frame, context)
 		Parent = listArea,
 	})
 
-	local main = New(scope, "Frame", {
-		Position = UDim2.fromOffset(SIDEBAR, 0),
-		Size = UDim2.new(1, -SIDEBAR, 1, 0),
-		Parent = content,
-	})
+	local main = New(scope, "Frame", { Size = UDim2.fromScale(1, 1), Parent = content })
 	local toolbar = New(scope, "Frame", {
-		Position = UDim2.fromOffset(8, 7),
-		Size = UDim2.new(1, -16, 0, Theme.Control),
+		Position = UDim2.fromOffset(Layout.PADDING, Layout.TOP),
+		Size = UDim2.new(1, -2 * Layout.PADDING, 0, Theme.Control),
 		Parent = main,
 	})
-	Label(scope, {
+	-- By their names in Layout. relayout places them, and hides those it doesn't place.
+	local items = {}
+	--- A toolbar button, which relayout places
+	local function tool(text: string, onActivated: () -> ())
+		return IconButton(scope, { OnActivated = onActivated, Props = { Text = text, Parent = toolbar } })
+	end
+	items.Scripts = IconButton(scope, {
+		Active = listOpen,
+		OnActivated = function()
+			listOpen:set(not listOpen:get())
+		end,
+		Props = { Text = "Scripts", Parent = toolbar },
+	})
+	items.Title = Label(scope, {
 		Font = Theme.FontBold,
-		Size = UDim2.new(1, -420, 1, 0),
 		Text = State.computed(scope, { current, dirty }, function(script, isDirty)
 			return `{script.Name or "New script"}{if isDirty then " •" else ""}`
 		end),
 		Parent = toolbar,
 	})
-	local function tool(text, offset, width, onActivated)
-		return IconButton(scope, {
-			OnActivated = onActivated,
-			Props = {
-				Position = UDim2.new(1, offset, 0, 0),
-				Size = UDim2.fromOffset(width, Theme.Control),
-				Text = text,
-				Parent = toolbar,
-			},
-		})
-	end
-	local saveButton = tool("Save", -414, 44, function()
+	items.Save = tool("Save", function()
 		save(false)
 	end)
 	scope:Add(busy:observe(function(isBusy)
-		saveButton.Text = if isBusy then "..." else "Save"
+		items.Save.Text = if isBusy then "..." else "Save"
 	end))
-	tool("Save as", -366, 56, function()
+	items.SaveAs = tool("Save as", function()
 		save(true)
 	end)
-	tool("Rename", -306, 56, rename)
-	tool("Delete", -246, 50, delete)
-	SegmentedControl(scope, {
-		Choices = context.Views,
-		Value = view,
-		OnSelected = function(name)
-			view:set(name)
-		end,
-		Props = { Position = UDim2.new(1, -190, 0, 0), Size = UDim2.new(0, 120, 1, 0), Parent = toolbar },
-	})
-	Button(scope, {
+	items.Rename = tool("Rename", rename)
+	items.Delete = tool("Delete", delete)
+	-- Save as, Rename and Delete, when there isn't room for their buttons
+	items.More = tool("…", function()
+		local button = items.More
+		Menu.open(scope, context.Overlay, {
+			Items = {
+				{
+					Text = "Save as",
+					OnActivated = function()
+						save(true)
+					end,
+				},
+				{ Text = "Rename", OnActivated = rename },
+				{ Text = "Delete", OnActivated = delete },
+			},
+			Position = button.AbsolutePosition + Vector2.new(0, button.AbsoluteSize.Y + 4),
+			FlipHeight = button.AbsoluteSize.Y + 8,
+			Width = 160,
+		})
+	end)
+	-- Only when code can run in more than one place
+	if #context.Views > 1 then
+		items.Switch = SegmentedControl(scope, {
+			Choices = context.Views,
+			Value = view,
+			OnSelected = function(name)
+				view:set(name)
+			end,
+			Props = { Parent = toolbar },
+		})
+	end
+	items.Run = Button(scope, {
 		Variant = "Primary",
 		OnActivated = function()
 			run(code:get(), current:get().Name)
 		end,
-		Props = {
-			Position = UDim2.new(1, -64, 0, 0),
-			Size = UDim2.fromOffset(64, Theme.Control),
-			Text = "▶ Run",
-			Parent = toolbar,
-		},
+		Props = { Text = "▶ Run", Parent = toolbar },
 	})
 
 	local editor = CodeEditor(scope, {
@@ -368,7 +540,7 @@ return function(scope, content: Frame, context)
 		Diagnostics = problems,
 		Overlay = context.Overlay,
 		Complete = function(source, cursor, explicit)
-			return assist:Complete(source, cursor, explicit)
+			return assist:Complete(source, cursor, explicit, lastGlobals)
 		end,
 		OnCaret = function(line, column)
 			caret:set(`Ln {line}, Col {column}`)
@@ -379,18 +551,12 @@ return function(scope, content: Frame, context)
 		OnRun = function()
 			run(code:get(), current:get().Name)
 		end,
-		Props = {
-			Position = UDim2.fromOffset(8, TOOLBAR),
-			Size = UDim2.new(1, -16, 1, -TOOLBAR - PROBLEMS - STATUS - 8),
-			Parent = main,
-		},
+		Props = { Parent = main },
 	})
 
 	local problemsArea = New(scope, "Frame", {
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
-		Position = UDim2.new(0, 8, 1, -PROBLEMS - STATUS - 4),
-		Size = UDim2.new(1, -16, 0, PROBLEMS),
 		Parent = main,
 	})
 	New(scope, "UICorner", { CornerRadius = Theme.Radius.Medium, Parent = problemsArea })
@@ -419,20 +585,28 @@ return function(scope, content: Frame, context)
 	})
 
 	local status = New(scope, "Frame", {
-		Position = UDim2.new(0, 10, 1, -STATUS),
-		Size = UDim2.new(1, -20, 0, STATUS),
+		Position = UDim2.new(0, 10, 1, -Layout.STATUS),
+		Size = UDim2.new(1, -20, 0, Layout.STATUS),
 		Parent = main,
 	})
+	-- Why code didn't run, or else how many problems it has
 	Label(scope, {
-		Size = UDim2.new(0.6, 0, 1, 0),
-		Text = State.computed(scope, { problems }, function(found)
+		Size = State.computed(scope, { runFailure }, function(failure)
+			return if failure then UDim2.fromScale(1, 1) else UDim2.fromScale(0.6, 1)
+		end),
+		Text = State.computed(scope, { problems, runFailure }, function(found, failure)
+			if failure then
+				return failure
+			end
 			local counts = { Error = 0, Warning = 0, Info = 0 }
 			for _, problem in found do
 				counts[problem.Severity] += 1
 			end
 			return `Errors: {counts.Error}  Warnings: {counts.Warning}  Notes: {counts.Info}`
 		end),
-		TextColor3 = Theme.color("TextDisabled"),
+		TextColor3 = State.computed(scope, { runFailure, Theme.Mode }, function(failure)
+			return Theme.color(if failure then "Danger" else "TextDisabled"):get()
+		end),
 		TextSize = Theme.Text.Small,
 		Parent = status,
 	})
@@ -444,6 +618,48 @@ return function(scope, content: Frame, context)
 		TextColor3 = Theme.color("TextMuted"),
 		TextSize = Theme.Text.Small,
 		TextXAlignment = Enum.TextXAlignment.Right,
+		Visible = State.computed(scope, { runFailure }, function(failure)
+			return failure == nil
+		end),
 		Parent = status,
 	})
+
+	-- The window shrinks with a UIScale while it opens and closes, which shrinks AbsoluteSize too
+	local windowScale = content.Parent and content.Parent:FindFirstChildOfClass("UIScale")
+
+	-- Places everything for the size of the window, as it is when it's fully open: see Layout
+	local function relayout()
+		local scale = if windowScale and windowScale.Scale > 0 then windowScale.Scale else 1
+		local size = content.AbsoluteSize / scale
+		local layout = Layout.arrange(size.X, size.Y, items.Switch ~= nil)
+		sideBySide:set(layout.SideBySide)
+		if layout.SideBySide then
+			listOpen:set(false)
+		end
+		-- Over the code, the saved scripts open below the toolbar, so its Scripts button can close them
+		local top = if layout.SideBySide then 0 else Layout.TOP + layout.ToolbarHeight + Layout.GAP
+		local inset = if layout.SideBySide then 0 else Layout.OVERLAY_INSET
+		sidebar.Position = UDim2.fromOffset(inset, top)
+		sidebar.Size = UDim2.new(0, layout.SidebarWidth, 1, -top - inset)
+		scrim.Position = UDim2.fromOffset(0, top)
+		scrim.Size = UDim2.new(1, 0, 1, -top)
+		main.Position = UDim2.fromOffset(layout.MainX, 0)
+		main.Size = UDim2.new(1, -layout.MainX, 1, 0)
+		toolbar.Size = UDim2.new(1, -2 * Layout.PADDING, 0, layout.ToolbarHeight)
+		for name, item in items do
+			local place = layout.Places[name]
+			item.Visible = place ~= nil
+			if place then
+				item.Position = UDim2.fromOffset(place.X, place.Y)
+				item.Size = UDim2.fromOffset(place.Width, Theme.Control)
+			end
+		end
+		editor.Container.Position = UDim2.fromOffset(Layout.PADDING, layout.CodeTop)
+		editor.Container.Size = UDim2.new(1, -2 * Layout.PADDING, 0, layout.CodeHeight)
+		problemsArea.Visible = layout.Problems > 0
+		problemsArea.Position = UDim2.fromOffset(Layout.PADDING, layout.CodeTop + layout.CodeHeight + Layout.GAP)
+		problemsArea.Size = UDim2.new(1, -2 * Layout.PADDING, 0, layout.Problems)
+	end
+	scope:Connect(content:GetPropertyChangedSignal("AbsoluteSize"), relayout)
+	relayout()
 end

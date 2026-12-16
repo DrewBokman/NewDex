@@ -18,9 +18,13 @@ do
 	Lexer.Keywords[word] = true
 end
 
--- Longest first
-local SYMBOLS = { "...", "..=", "//=", "..", "==", "~=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "^=", "//", "->", "::", "!=", "&&", "||" }
+-- Symbols of more than one character, by length
+local SYMBOLS = { [2] = {}, [3] = {} }
+for _, symbol in { "...", "..=", "//=", "..", "==", "~=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "^=", "//", "->", "::", "!=", "&&", "||" } do
+	SYMBOLS[#symbol][symbol] = true
+end
 
+--- Splits code into tokens, comments included. Whitespace isn't kept.
 function Lexer.tokenize(source: string)
 	local tokens = {}
 	local position, line, lineStart = 1, 1, 1
@@ -41,15 +45,18 @@ function Lexer.tokenize(source: string)
 		}
 		table.insert(tokens, token)
 		-- Strings and comments may span lines
-		for newline in string.gmatch(text, "()\n") do
-			line += 1
-			lineStart = position + newline
+		if (kind == "String" or kind == "Comment") and string.find(text, "\n", 1, true) then
+			for newline in string.gmatch(text, "()\n") do
+				line += 1
+				lineStart = position + newline
+			end
 		end
 		position = finish + 1
 		return token
 	end
 
 	-- Reads part of an interpolated string. Returns true if an expression follows.
+	-- Like a quoted string, it isn't finished if the line ends first.
 	local function readTemplate()
 		local index = position + 1
 		while index <= length do
@@ -57,12 +64,19 @@ function Lexer.tokenize(source: string)
 			if character == "\\" then
 				local _, escape = string.find(source, "^\\u{%x*}", index)
 				index = if escape then escape + 1 else index + 2
+				-- \z skips the following whitespace, including line breaks
+				if not escape and string.sub(source, index - 1, index - 1) == "z" then
+					index = string.find(source, "%S", index) or length + 1
+				end
 			elseif character == "`" then
 				add("String", index)
 				return false
 			elseif character == "{" then
 				add("String", index).OpensExpression = true
 				return true
+			elseif character == "\n" then
+				add("String", index - 1, true)
+				return false
 			else
 				index += 1
 			end
@@ -78,7 +92,8 @@ function Lexer.tokenize(source: string)
 			line += 1
 			lineStart = position
 		elseif string.find(character, "^%s") then
-			position += 1
+			local _, finish = string.find(source, "^[^%S\n]+", position)
+			position = finish + 1
 		elseif string.sub(source, position, position + 1) == "--" then
 			local equals = string.match(source, "^%-%-%[(=*)%[", position)
 			if equals then
@@ -136,11 +151,10 @@ function Lexer.tokenize(source: string)
 		else
 			local _, finish = string.find(source, "^[\192-\255][\128-\191]*", position)
 			finish = finish or position
-			for _, symbol in SYMBOLS do
-				if string.sub(source, position, position + #symbol - 1) == symbol then
-					finish = position + #symbol - 1
-					break
-				end
+			if SYMBOLS[3][string.sub(source, position, position + 2)] then
+				finish = position + 2
+			elseif SYMBOLS[2][string.sub(source, position, position + 1)] then
+				finish = position + 1
 			end
 			if #templates > 0 then
 				if character == "{" then

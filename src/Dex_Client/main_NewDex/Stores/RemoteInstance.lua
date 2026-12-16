@@ -3,7 +3,13 @@
 local RemoteInstance = {}
 RemoteInstance.__index = RemoteInstance
 
-local registry = {}
+-- [id] = RemoteInstance. Weak, so instances the trees, selection and properties no longer hold can be
+-- collected, with the client instances they point to. Those that are shown are always held.
+local function newRegistry()
+	return setmetatable({}, { __mode = "v" })
+end
+
+local registry = newRegistry()
 local classes = {}
 
 RemoteInstance.__tostring = function(self)
@@ -16,9 +22,10 @@ end
 
 --- Called when the server drops our ids
 function RemoteInstance.reset()
-	registry = {}
+	registry = newRegistry()
 end
 
+--- The RemoteInstance with an id, or nil if there's none or nothing uses it anymore
 function RemoteInstance.byId(id: number)
 	return registry[id]
 end

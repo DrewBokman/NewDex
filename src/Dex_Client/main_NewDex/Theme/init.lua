@@ -70,7 +70,7 @@ local COLORS = {
 		OnAccent = rgb(255, 255, 255),
 		Text = rgb(27, 30, 38),
 		TextMuted = rgb(84, 91, 107),
-		TextDisabled = rgb(140, 147, 162),
+		TextDisabled = rgb(100, 106, 120),
 		Danger = rgb(200, 40, 40),
 		IconTint = rgb(150, 152, 162), -- The icons are made for dark backgrounds
 		Info = rgb(20, 110, 190),
@@ -91,9 +91,11 @@ local blurSupported = pcall(function()
 	Instance.new(BLUR_CLASS):Destroy()
 end)
 
--- How see-through each color is as a background in Glass (0 is opaque). Colors not listed are opaque.
+-- How see-through each color is as a background in Glass (0 is opaque). Colors not listed are opaque,
+-- like Field, so code and logs stay easy to read. Panels let little through, so muted text stays
+-- readable even over a bright game.
 local GLASS_FILL = if blurSupported
-	then { Surface = 0.3, SurfaceRaised = 0.2, Field = 0.35, Hover = 0.35, Press = 0.25 }
+	then { Surface = 0.18, SurfaceRaised = 0.12, Hover = 0.35, Press = 0.25 }
 	else { Surface = 0.06, SurfaceRaised = 0.04 }
 
 local Theme = {

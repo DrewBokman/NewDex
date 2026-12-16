@@ -284,13 +284,13 @@ local function newResolver(tokens, info, cursor, provider)
 	return setmetatable({ Tokens = tokens, Info = info, Cursor = cursor, Provider = provider }, Resolver)
 end
 
--- Finds the declaration visible at the cursor
+-- Finds the declaration visible at the cursor. A local isn't visible in its own value.
 function Resolver:Declaration(name)
 	local found = nil
 	for _, declaration in self.Info.Declarations do
 		if
 			declaration.Name == name
-			and declaration.Start < self.Cursor
+			and (declaration.Visible or declaration.Start) < self.Cursor
 			and (declaration.ScopeFinish == nil or self.Cursor <= declaration.ScopeFinish)
 		then
 			found = declaration
@@ -466,10 +466,12 @@ function Resolver:Members(value)
 	return {}
 end
 
--- Lower is better, nil is no match
+-- Lower is better, nil is no match. What's typed exactly comes first.
 local function score(label: string, typed: string): number?
 	if typed == "" then
 		return 3
+	elseif label == typed then
+		return -1
 	elseif string.sub(label, 1, #typed) == typed then
 		return 0
 	end
@@ -523,11 +525,31 @@ local function rank(candidates, typed)
 end
 
 --[[
-	Returns { Items, From }, or nil if there's nothing to suggest
-	Explicit suggests even if nothing is typed yet
+	Returns the suggestions for a typed word, or nil if the word is already the best one.
+	Then Enter ends the line or runs the code instead of picking the same word again.
 ]]
-function Completion.complete(source: string, cursor: number, provider, options: { Explicit: boolean?, Info: any? }?)
+local function suggestions(items, typed: string, from: number, explicit: boolean?)
+	local best = items[1]
+	if best and best.Label == typed and not best.Insert and (not explicit or #items == 1) then
+		return nil
+	end
+	return { Items = items, From = from }
+end
+
+--[[
+	Returns { Items, From }, or nil if there's nothing to suggest
+	options.Explicit suggests even if nothing is typed yet, or if the typed word is already a suggestion
+	options.Info is what Linter.lint returned for the code, if it's already known
+	options.Globals are more names of globals, such as the ones the code assigns after the cursor
+]]
+function Completion.complete(
+	source: string,
+	cursor: number,
+	provider,
+	options: { Explicit: boolean?, Info: any?, Globals: { [string]: any }? }?
+)
 	provider = provider or {}
+	local explicit = options and options.Explicit
 	local before = string.sub(source, 1, cursor - 1)
 	local typed = string.match(before, "[%w_]*$")
 	local from = cursor - #typed
@@ -543,11 +565,17 @@ function Completion.complete(source: string, cursor: number, provider, options: 
 			table.insert(tokens, token)
 		end
 	end
-	local info = options and options.Info or select(2, Linter.lint(source))
+	-- Only the code before the cursor matters for what's visible there, and its tokens are already known
+	local info = options and options.Info or select(2, Linter.lint(before, { Tokens = all }))
 	local resolver = newResolver(tokens, info, cursor, provider)
 
-	-- Nothing in comments, only method strings in strings
-	if last and last.Kind == "Comment" and (last.Unfinished or not string.find(last.Text, "^%-%-%[")) then
+	-- Nothing in comments, only method strings in strings. A line comment ends at its line break.
+	local isLongComment = last and string.find(last.Text, "^%-%-%[=*%[") ~= nil
+	if
+		last
+		and last.Kind == "Comment"
+		and (last.Unfinished or (not isLongComment and last.Finish == #before))
+	then
 		return nil
 	elseif last and last.Kind == "String" and last.Unfinished and last.Finish == #before then
 		local quote = string.sub(last.Text, 1, 1)
@@ -616,10 +644,10 @@ function Completion.complete(source: string, cursor: number, provider, options: 
 				table.insert(candidates, item)
 			end
 		end
-		return { Items = rank(candidates, typed), From = from }
+		return suggestions(rank(candidates, typed), typed, from, explicit)
 	end
 
-	if typed == "" and not (options and options.Explicit) then
+	if typed == "" and not explicit then
 		return nil
 	elseif previous and (previous.Text == "local" or previous.Text == "function" or previous.Text == "for") then
 		return nil -- Naming something new
@@ -631,13 +659,17 @@ function Completion.complete(source: string, cursor: number, provider, options: 
 	local declarations = info.Declarations
 	for index = #declarations, 1, -1 do
 		local declaration = declarations[index]
-		local visible = declaration.Start < from
+		-- The typed word may itself be what ends the statement that declares a local
+		local visible = (if declaration.Visible then declaration.Visible <= from else declaration.Start < from)
 			and (declaration.ScopeFinish == nil or cursor <= declaration.ScopeFinish)
 		if visible then
 			table.insert(candidates, { Label = declaration.Name, Kind = declaration.Kind, Detail = "local" })
 		end
 	end
 	for name in info.Globals do
+		table.insert(candidates, { Label = name, Kind = "Global", Detail = "global" })
+	end
+	for name in options and options.Globals or {} do
 		table.insert(candidates, { Label = name, Kind = "Global", Detail = "global" })
 	end
 	for name, kind in Globals.Values do
@@ -649,12 +681,7 @@ function Completion.complete(source: string, cursor: number, provider, options: 
 	for word in Lexer.Keywords do
 		table.insert(candidates, { Label = word, Kind = "Keyword" })
 	end
-	local items = rank(candidates, typed)
-	-- Already fully typed
-	if #items == 1 and items[1].Label == typed then
-		return nil
-	end
-	return { Items = items, From = from }
+	return suggestions(rank(candidates, typed), typed, from, explicit)
 end
 
 return Completion

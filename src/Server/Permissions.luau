@@ -20,6 +20,7 @@ function Permissions.new(config, place: Place)
 		_place = place,
 		_ranks = {}, -- Player -> number, worked out when they join
 		_overrides = {}, -- Player -> number?, set at run time
+		_warned = {}, -- Group rules whose MinRank was too low, warned about once
 	}, Permissions)
 end
 
@@ -28,6 +29,28 @@ local function higher(current: number?, candidate: any): number?
 		return current
 	end
 	return if current == nil or candidate > current then candidate else current
+end
+
+--- The lowest role rank a group rule matches: its MinRank, 1 by default, but never below 1. Players
+--- outside the group, and players whose lookup failed, have role rank 0, so only members can match.
+--- A rule set lower is warned about once, and so is a MinRank that isn't a number, which matches nobody.
+function Permissions:_minimumRank(rule): number
+	local minimum = rule.MinRank
+	if minimum == nil then
+		return 1
+	elseif type(minimum) == "number" and minimum >= 1 then
+		return minimum
+	end
+	local isNumber = type(minimum) == "number"
+	if not self._warned[rule] then
+		self._warned[rule] = true
+		warn(
+			if isNumber
+				then `[NewDex] The rule for group {rule.GroupId} has MinRank {minimum}. It's treated as 1, so only members of the group get its rank.`
+				else `[NewDex] The rule for group {rule.GroupId} has a MinRank that isn't a number, so it gives nobody its rank.`
+		)
+	end
+	return if isNumber then 1 else math.huge
 end
 
 --- Yields for group lookups. Works out the rank the config gives a player.
@@ -58,7 +81,7 @@ function Permissions:Compute(player): number?
 
 	for _, rule in config.Groups or {} do
 		if type(rule) == "table" and type(rule.GroupId) == "number" then
-			if groupRank(rule.GroupId) >= (rule.MinRank or 1) then
+			if groupRank(rule.GroupId) >= self:_minimumRank(rule) then
 				rank = higher(rank, rule.Rank)
 			end
 		end

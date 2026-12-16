@@ -3,30 +3,47 @@ local State = require(script.Parent.Parent.Core.State)
 local Selection = {}
 Selection.__index = Selection
 
---- Creates an empty selection. Instances which leave the game are removed from it.
+--- Creates an empty selection. Instances which leave the game are removed from it, all at once at the end of the frame.
 function Selection.new(scope)
 	local self = setmetatable({
 		Items = State.value({}),
-		--- { Class, OnPicked } while a property is picking an instance
+		--- { Class, OnPicked, OnRejected? } while a property is picking an instance
 		Pick = State.value(nil),
 		_map = {},
 		_pivot = nil,
+		_leaving = nil, -- [instance] = true for instances that left the game, until they're removed
 	}, Selection)
 
-	local watchers = scope:Child()
+	-- One connection per selected instance, kept for as long as it stays selected
+	local connections = {}
 	scope:Add(self.Items:onChange(function(items)
-		watchers:Clear()
+		local present = {}
 		for _, instance in items do
-			if typeof(instance) ~= "Instance" then
-				continue -- RemoteInstance
+			present[instance] = true
+		end
+		for instance, connection in connections do
+			if not present[instance] then
+				connections[instance] = nil
+				connection:Disconnect()
 			end
-			watchers:Connect(instance.AncestryChanged, function()
+		end
+		for _, instance in items do
+			if connections[instance] or typeof(instance) ~= "Instance" then
+				continue -- Already watched, or a RemoteInstance
+			end
+			connections[instance] = instance.AncestryChanged:Connect(function()
 				if not instance:IsDescendantOf(game) then
-					self:Remove(instance)
+					self:_removeSoon(instance)
 				end
 			end)
 		end
 	end))
+	scope:Add(function()
+		for _, connection in connections do
+			connection:Disconnect()
+		end
+		table.clear(connections)
+	end)
 	return self
 end
 
@@ -61,13 +78,44 @@ function Selection:Toggle(instance: Instance)
 	self:Set(items, instance)
 end
 
-function Selection:Remove(instance: Instance)
-	local items = table.clone(self.Items:get())
-	local index = table.find(items, instance)
-	if index then
-		table.remove(items, index)
-		self:Set(items, if self._pivot == instance then nil else self._pivot)
+--- Removes a set of instances with a single change. The pivot stays if it's still selected.
+function Selection:_without(removed: { [any]: boolean })
+	local items, changed = {}, false
+	for _, instance in self.Items:get() do
+		if removed[instance] then
+			changed = true
+		else
+			table.insert(items, instance)
+		end
 	end
+	if changed then
+		local pivot = self._pivot
+		self:Set(items, if pivot ~= nil and not removed[pivot] then pivot else nil)
+	end
+end
+
+--- Removes an instance that left the game at the end of the frame, together with the others that left,
+--- so that clearing thousands of selected instances changes the selection only once.
+function Selection:_removeSoon(instance: Instance)
+	if not self._leaving then
+		self._leaving = {}
+		task.defer(function()
+			local leaving = self._leaving
+			self._leaving = nil
+			for left in leaving do
+				if left:IsDescendantOf(game) then
+					leaving[left] = nil -- Came back before it was removed
+				end
+			end
+			self:_without(leaving)
+		end)
+	end
+	self._leaving[instance] = true
+end
+
+--- Removes one instance, keeping the pivot unless it was that instance.
+function Selection:Remove(instance: Instance)
+	self:_without({ [instance] = true })
 end
 
 --- Selects from the pivot to instance

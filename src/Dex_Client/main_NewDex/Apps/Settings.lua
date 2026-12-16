@@ -1,6 +1,8 @@
 -- Settings reset when Dex is closed
 
 local Checkbox = require(script.Parent.Parent.Components.Checkbox)
+local Corner = require(script.Parent.Parent.Components.Corner)
+local Interaction = require(script.Parent.Parent.Components.Interaction)
 local Label = require(script.Parent.Parent.Components.Label)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
@@ -37,6 +39,11 @@ local DEFINITIONS = {
 }
 
 local ROW_HEIGHT = 32
+local LABEL_GAP = 12 -- Between a setting's name and its control
+local HOVER_INSET = 6 -- How far a row that can be clicked reaches past the others, so its contents still line up
+local CHECKBOX_WIDTH = 16
+local FIELD_WIDTH = 130
+local THEME_WIDTH = 190
 
 --- context: Settings, Opened (State) and OnChanged(category, name)
 return function(scope, content: Frame, context)
@@ -55,9 +62,26 @@ return function(scope, content: Frame, context)
 		}),
 	})
 	local order = 0
-	local function row(height)
+	-- Adds a row to the list. A clickable row is a button, which shows when it's hovered and pressed.
+	local function row(height, clickable: boolean?)
 		order += 1
-		return New(scope, "Frame", { LayoutOrder = order, Size = UDim2.new(1, 0, 0, height), Parent = list })
+		local frame = New(scope, "Frame", { LayoutOrder = order, Size = UDim2.new(1, 0, 0, height), Parent = list })
+		if not clickable then
+			return frame
+		end
+		local button = New(scope, "TextButton", {
+			Position = UDim2.fromOffset(-HOVER_INSET, 0),
+			Size = UDim2.new(1, HOVER_INSET * 2, 1, 0),
+			Parent = frame,
+		}, {
+			New(scope, "UIPadding", {
+				PaddingLeft = UDim.new(0, HOVER_INSET),
+				PaddingRight = UDim.new(0, HOVER_INSET),
+			}),
+		})
+		Corner(scope, button, "Small")
+		Interaction(scope, button)
+		return button
 	end
 	local function heading(text)
 		Label(scope, {
@@ -69,14 +93,23 @@ return function(scope, content: Frame, context)
 			Parent = row(36),
 		})
 	end
-	local function setting(text)
-		local frame = row(ROW_HEIGHT)
-		Label(scope, { Size = UDim2.new(1, -140, 1, 0), Text = text, Parent = frame })
+	-- Adds a row with the setting's name, which leaves controlWidth on the right for its control
+	local function setting(text, controlWidth: number, clickable: boolean?)
+		local frame = row(ROW_HEIGHT, clickable)
+		Label(scope, { Size = UDim2.new(1, -controlWidth - LABEL_GAP, 1, 0), Text = text, Parent = frame })
 		return frame
 	end
-	local function checkbox(frame, value, onToggled)
+	-- Adds a row with a checkbox, which a click anywhere on the row also toggles unless disabled (a State)
+	local function checkbox(text, value, onToggled, disabled)
+		local frame = setting(text, CHECKBOX_WIDTH, true)
+		scope:Connect(frame.Activated, function()
+			if not (disabled and disabled:get()) then
+				onToggled(not value:get())
+			end
+		end)
 		Checkbox(scope, {
 			Value = value,
+			Disabled = disabled,
 			OnToggled = onToggled,
 			Props = { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Parent = frame },
 		})
@@ -92,19 +125,33 @@ return function(scope, content: Frame, context)
 		Props = {
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.fromScale(1, 0.5),
-			Size = UDim2.fromOffset(190, 26),
-			Parent = setting("Theme"),
+			Size = UDim2.fromOffset(THEME_WIDTH, 26),
+			Parent = setting("Theme", THEME_WIDTH),
 		},
 	})
-	checkbox(setting("Animations"), Motion.Enabled, function(enabled)
-		Motion.Enabled:set(enabled)
+	-- Roblox's Reduce Motion setting turns animations off whatever this is, so it shows them off then
+	local animations = State.computed(scope, { Motion.Enabled, Motion.Reduced }, function(enabled, reduced)
+		return enabled and not reduced
 	end)
+	checkbox("Animations", animations, function(enabled)
+		Motion.Enabled:set(enabled)
+	end, Motion.Reduced)
+	local hint = row(18)
+	scope:Add(Motion.Reduced:observe(function(reduced)
+		hint.Visible = reduced
+	end))
+	Label(scope, {
+		Size = UDim2.new(1, 0, 0, 14),
+		Text = "Off while Roblox's Reduce Motion is on",
+		TextColor3 = Theme.color("TextMuted"),
+		TextSize = Theme.Text.Small,
+		Parent = hint,
+	})
 
 	for _, section in DEFINITIONS do
 		local values = context.Settings[section.Category]
 		heading(section.Category)
 		for _, definition in section.Settings do
-			local frame = setting(definition.Text)
 			local function change(value)
 				values[definition.Name] = value
 				context.OnChanged(section.Category, definition.Name)
@@ -115,13 +162,14 @@ return function(scope, content: Frame, context)
 				scope:Add(context.Opened:onChange(function()
 					state:set(values[definition.Name])
 				end))
-				checkbox(frame, state, function(value)
+				checkbox(definition.Text, state, function(value)
 					state:set(value)
 					change(value)
 				end)
 				continue
 			end
 
+			local frame = setting(definition.Text, FIELD_WIDTH)
 			local valueType = { Name = if definition.Type == "number" then "double" else definition.Type }
 			local box
 			local function show()
@@ -132,7 +180,7 @@ return function(scope, content: Frame, context)
 				Props = {
 					AnchorPoint = Vector2.new(1, 0.5),
 					Position = UDim2.fromScale(1, 0.5),
-					Size = UDim2.fromOffset(130, Theme.Control),
+					Size = UDim2.fromOffset(FIELD_WIDTH, Theme.Control),
 					Parent = frame,
 				},
 				OnSubmit = function(text)

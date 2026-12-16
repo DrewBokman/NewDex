@@ -11,6 +11,9 @@ local VirtualList = require(script.Parent.Parent.Components.VirtualList)
 
 local ROW_HEIGHT = 27
 local TOOLBAR_HEIGHT = 36
+local NOTICE_HEIGHT = 22
+local NOTICE_TIME = 4 -- Seconds a message stays below the list
+local CHECK_INTERVAL = 0.5 -- Seconds between checks for changes nothing says happened
 
 local function validateName(name: string): string?
 	if name == "" then
@@ -25,9 +28,42 @@ local function validateName(name: string): string?
 	return nil
 end
 
+--- Whether a GUI object can be seen: it and everything it's in are visible, in an enabled ScreenGui
+local function isVisible(object: Instance): boolean
+	local current: Instance? = object
+	while current do
+		if current:IsA("GuiObject") and not current.Visible then
+			return false
+		elseif current:IsA("LayerCollector") then
+			return current.Enabled
+		end
+		current = current.Parent
+	end
+	return false
+end
+
 --- context: Properties, Selection, Settings, Overlay and OpenEditor(type, value, onApply)
 return function(scope, content: Frame, context)
 	local properties, selection, overlay = context.Properties, context.Selection, context.Overlay
+	local notice = State.value("") -- A short message shown below the list
+	local notices = 0
+
+	-- Shows a short message below the list for a few seconds
+	local function notify(text: string)
+		notices += 1
+		local shown = notices
+		notice:set(text)
+		task.delay(NOTICE_TIME, function()
+			if notices == shown then
+				notice:set("")
+			end
+		end)
+	end
+
+	-- True while the window is open and not hidden with the side it's docked on
+	local function isShown(): boolean
+		return isVisible(content)
+	end
 
 	TextField(scope, {
 		Clearable = true,
@@ -80,6 +116,10 @@ return function(scope, content: Frame, context)
 			OnPicked = function(instance)
 				properties:Write(row, instance)
 			end,
+			--- Called with an instance that was clicked while picking, but isn't of the class
+			OnRejected = function(instance)
+				notify(`{instance.Name} isn't {PropertyTypes.withArticle(row.Type.Name)}`)
+			end,
 		})
 	end
 
@@ -113,6 +153,8 @@ return function(scope, content: Frame, context)
 		Properties = properties,
 		Selection = selection,
 		Settings = context.Settings,
+		Notify = notify,
+		IsShown = isShown,
 		OnEnum = openEnum,
 		OnPick = pick,
 		OnClear = function(row)
@@ -176,7 +218,22 @@ return function(scope, content: Frame, context)
 		Sound = SoundPreview.new(scope, overlay, properties, selection),
 	}
 
-	VirtualList(scope, {
+	scope:Add(properties.Problem:Connect(function(_key, message)
+		notify(message)
+	end))
+	-- Nothing says when a script changes a tag, or when the window closes, so check every so often
+	scope:Add(task.spawn(function()
+		while true do
+			task.wait(CHECK_INTERVAL)
+			if isShown() then
+				properties:CheckTags()
+			else
+				rowContext.Sound:Stop()
+			end
+		end
+	end))
+
+	local list = VirtualList(scope, {
 		Items = properties.Rows,
 		RowHeight = ROW_HEIGHT,
 		Equal = getmetatable(properties).isSameRow,
@@ -196,7 +253,10 @@ return function(scope, content: Frame, context)
 	Label(scope, {
 		Position = UDim2.fromOffset(16, TOOLBAR_HEIGHT + 16),
 		Size = UDim2.new(1, -32, 0, 40),
-		Text = State.computed(scope, { count }, function(rows)
+		Text = State.computed(scope, { count, properties.Loading }, function(rows, loading)
+			if loading then
+				return "Loading properties..."
+			end
 			return if rows < 0 then "Select an instance to see its properties" else "No properties found"
 		end),
 		TextColor3 = Theme.color("TextMuted"),
@@ -207,4 +267,23 @@ return function(scope, content: Frame, context)
 		end),
 		Parent = content,
 	})
+
+	Label(scope, {
+		BackgroundColor3 = Theme.color("SurfaceRaised"),
+		BackgroundTransparency = 0,
+		Position = UDim2.new(0, 0, 1, -NOTICE_HEIGHT),
+		Size = UDim2.new(1, 0, 0, NOTICE_HEIGHT),
+		Text = notice,
+		TextColor3 = Theme.color("TextMuted"),
+		TextSize = Theme.Text.Small,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Visible = State.computed(scope, { notice }, function(text)
+			return text ~= ""
+		end),
+		Parent = content,
+	})
+	-- The list makes room for the message, so it doesn't cover the last row
+	scope:Add(notice:observe(function(text)
+		list.Frame.Size = UDim2.new(1, 0, 1, -TOOLBAR_HEIGHT - (if text ~= "" then NOTICE_HEIGHT else 0))
+	end))
 end

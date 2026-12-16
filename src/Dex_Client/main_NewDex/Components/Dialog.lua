@@ -14,12 +14,15 @@ local WIDTH = 300
 
 --[[
 	options: Title, Message, Code, SubmitText, Fields, OnSubmit(values)
+	Code is shown in a read-only box that selects all of it when focused, so it can be copied.
 	Fields are { Key, Label, Placeholder?, Default?, Choices? }
-	OnSubmit can return an error to show instead of closing
+	OnSubmit can return an error to show instead of closing. It can yield: until it returns, the submit
+	button shows "..." and the dialog can't be closed.
 ]]
 return function(parentScope, overlay: ScreenGui, options)
 	local scope = parentScope:Child()
 	local values, failure = {}, State.value("")
+	local busy = State.value(false)
 
 	-- What has the focus is covered by the dialog
 	local focused = UserInputService:GetFocusedTextBox()
@@ -30,6 +33,7 @@ return function(parentScope, overlay: ScreenGui, options)
 	local blocker = New(scope, "TextButton", {
 		BackgroundColor3 = Color3.new(),
 		BackgroundTransparency = 1,
+		Modal = true, -- Frees the mouse in first person and shift lock
 		Size = UDim2.fromScale(1, 1),
 		Parent = overlay,
 	})
@@ -58,8 +62,9 @@ return function(parentScope, overlay: ScreenGui, options)
 	Motion.popIn(scale)
 
 	local closing = false
+	-- Not while OnSubmit runs: what it does would still happen, and its error would be lost
 	local function close()
-		if closing then
+		if closing or busy:get() then
 			return
 		end
 		closing = true
@@ -109,28 +114,45 @@ return function(parentScope, overlay: ScreenGui, options)
 			ScrollBarThickness = 6,
 			Size = UDim2.new(1, 0, 0, 120),
 		})
-		Label(scope, {
+		-- Read-only, but selectable so the code can be copied
+		local codeBox: TextBox
+		codeBox = New(scope, "TextBox", {
 			AutomaticSize = Enum.AutomaticSize.Y,
+			ClearTextOnFocus = false,
 			Font = Enum.Font.Code,
+			MultiLine = true,
 			Position = UDim2.fromOffset(8, 6),
 			Size = UDim2.new(1, -20, 0, 0),
 			Text = options.Code,
 			TextColor3 = Theme.color("Text"),
-			TextTruncate = Enum.TextTruncate.None,
+			TextEditable = false,
+			TextSize = Theme.Text.Body,
 			TextWrapped = true,
 			TextYAlignment = Enum.TextYAlignment.Top,
 			Parent = area,
+			On = {
+				-- Selects all of it, so Ctrl+C copies it. Deferred, so the click that focused it can't
+				-- move the caret afterwards.
+				Focused = function()
+					task.defer(function()
+						if not scope:IsDestroyed() and codeBox:IsFocused() then
+							codeBox.CursorPosition = #codeBox.Text + 1
+							codeBox.SelectionStart = 1
+						end
+					end)
+				end,
+			},
 		})
 	end
 
-	local submitting = false
+	-- Runs OnSubmit, then closes, or shows the error it returned
 	local function submit()
-		if closing or submitting then
+		if closing or busy:get() then
 			return
 		end
-		submitting = true
+		busy:set(true)
 		local ok, message = pcall(options.OnSubmit, values)
-		submitting = false
+		busy:set(false)
 		if scope:IsDestroyed() then
 			return
 		elseif not ok then
@@ -218,13 +240,27 @@ return function(parentScope, overlay: ScreenGui, options)
 		Parent = footer,
 	})
 	Button(scope, {
-		Props = { LayoutOrder = 1, Parent = footer, Text = options.OnSubmit and "Cancel" or "Close" },
+		Props = {
+			LayoutOrder = 1,
+			Parent = footer,
+			Text = options.OnSubmit and "Cancel" or "Close",
+			TextColor3 = State.computed(scope, { busy, Theme.Mode }, function(isBusy)
+				return Theme.color(if isBusy then "TextDisabled" else "Text"):get()
+			end),
+		},
 		OnActivated = close,
 	})
 	if options.OnSubmit then
+		local submitText = options.SubmitText or "Save"
 		Button(scope, {
 			Variant = "Primary",
-			Props = { LayoutOrder = 2, Parent = footer, Text = options.SubmitText or "Save" },
+			Props = {
+				LayoutOrder = 2,
+				Parent = footer,
+				Text = State.computed(scope, { busy }, function(isBusy)
+					return if isBusy then "..." else submitText
+				end),
+			},
 			OnActivated = submit,
 		})
 	end

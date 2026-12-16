@@ -35,6 +35,7 @@ end
 --- context: Config (the whole config), Permissions, Actions (to add to) and Lumen (the module).
 function CodeExecution.install(context)
 	local config, permissions, actions = context.Config, context.Permissions, context.Actions
+	-- ServerCompiler, LogToOutput and LogSource (see log)
 	local options = config.CodeExecution or {}
 	local savedScripts = {} -- By player, until they leave
 	local lastChecks = {}
@@ -67,9 +68,18 @@ function CodeExecution.install(context)
 		assert(type(source) == "string" and #source <= MAX_SCRIPT_SOURCE, "Missing or too long code.")
 	end
 
+	--[[
+		Prints who ran code, where, and how long it was to the server output, unless LogToOutput is off.
+		Every player with Dex can read that output, including ranks that can't run code, so the code itself
+		is only printed when LogSource is on.
+	]]
 	local function log(player: Player, where: string, source: string)
-		if options.LogToOutput ~= false then
+		if options.LogToOutput == false then
+			return
+		elseif options.LogSource == true then
 			print(`[NewDex] {player.Name} ({player.UserId}) ran code on the {where}:\n{source}`)
+		else
+			print(`[NewDex] {player.Name} ({player.UserId}) ran code on the {where} ({#source} characters)`)
 		end
 	end
 
@@ -122,8 +132,10 @@ function CodeExecution.install(context)
 			error(`Line {line}: {message}`, 0)
 		end
 		log(player, "server", source)
+		-- Lumen's errors already name the line in the code, and a traceback would only list Lumen's own lines
+		local handler = if useNative then debug.traceback else tostring
 		task.spawn(function()
-			local ok, failure = xpcall(compiled, debug.traceback)
+			local ok, failure = xpcall(compiled, handler)
 			if not ok then
 				warn(`[NewDex] Code from {player.Name} errored: {failure}`)
 			end
@@ -174,6 +186,8 @@ function CodeExecution.install(context)
 		return getScripts(player)
 	end
 
+	--- args: name, source, and isNew, true when the script is saved under a new name, so that a script
+	--- that already has the name isn't replaced. Without it, a script with the name is replaced.
 	function actions.savescript(_session, args, player: Player)
 		assert(permissions:Allows(player, "CodeExecution"), "You don't have permission to run code.")
 		local name, source = checkName(args[1]), args[2]
@@ -182,6 +196,7 @@ function CodeExecution.install(context)
 
 		local list = getScripts(player)
 		local index = findScript(list, name)
+		assert(not (index and args[3] == true), "A script with that name already exists.")
 		local total = #source
 		for position, entry in list do
 			if position ~= index then

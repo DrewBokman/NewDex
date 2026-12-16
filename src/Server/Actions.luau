@@ -4,6 +4,9 @@
 	Each action is called as action(session, args, player), after the player was checked for
 	the Dex feature. session holds the player's clipboard. Actions that need another feature
 	check it themselves. Other modules add actions to the table returned by Actions.new.
+
+	Api refuses requests that name NewDex's own instances before an action runs. Actions refuse
+	to remove, move or copy instances that contain them.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -28,9 +31,40 @@ local function assertInstance(value: any, what: string): Instance
 	return value
 end
 
---- Creates the actions. context has Permissions, ServerContext and LogHistory (an array).
+-- The parent argument, which may be nil. hasParent is the client saying it sent one: then nil means
+-- the parent only exists on that client, and the error says so, so the client can do it there.
+local function parentArgument(parent: any, hasParent: any): Instance?
+	if hasParent == true then
+		assert(parent ~= nil, "The parent isn't on the server.")
+	end
+	assert(parent == nil or typeof(parent) == "Instance", "Invalid parent.")
+	return parent
+end
+
+--[[
+	Creates the actions. context has:
+	- Permissions, ServerContext, and LogHistory (an array of server output)
+	- HoldsDex(instance): boolean, optional. True when the instance contains NewDex's own
+	  instances, so it can't be removed, moved or copied.
+]]
 function Actions.new(context)
 	local permissions, serverContext = context.Permissions, context.ServerContext
+
+	-- Errors if removing or moving the instance would take NewDex with it
+	local function assertMovable(instance: Instance)
+		assert(
+			not (context.HoldsDex and context.HoldsDex(instance)),
+			"It contains Dex's own instances, which can't be moved or removed."
+		)
+	end
+
+	-- Errors if a copy of the instance would include NewDex, such as its Dex_Client with every extension
+	local function assertCopyable(instance: Instance)
+		assert(
+			not (context.HoldsDex and context.HoldsDex(instance)),
+			"It contains Dex's own instances, which can't be copied."
+		)
+	end
 
 	return {
 		destroy = function(_session, args, player: Player)
@@ -42,6 +76,7 @@ function Actions.new(context)
 					`You can't remove {target.DisplayName} (@{target.Name}), their rank isn't lower than yours.`
 				)
 			end
+			assertMovable(target)
 			target:Destroy()
 			return true
 		end,
@@ -49,14 +84,20 @@ function Actions.new(context)
 			session.Clipboard = {}
 			return true
 		end,
+		-- args: target, parent, and whether a parent was sent
 		duplicate = function(_session, args)
-			local new = assert(assertInstance(args[1], "The target"):Clone(), "This instance can't be copied.")
-			new.Parent = args[2]
+			local target = assertInstance(args[1], "The target")
+			local parent = parentArgument(args[2], args[3])
+			assertCopyable(target)
+			local new = assert(target:Clone(), "This instance can't be copied.")
+			new.Parent = parent
 			waitForReplication()
 			return new
 		end,
 		copy = function(session, args)
-			local new = assert(assertInstance(args[1], "The target"):Clone(), "This instance can't be copied.")
+			local target = assertInstance(args[1], "The target")
+			assertCopyable(target)
+			local new = assert(target:Clone(), "This instance can't be copied.")
 			table.insert(session.Clipboard, new)
 			return true -- Can't return the copy, it isn't parented
 		end,
@@ -87,10 +128,18 @@ function Actions.new(context)
 			end
 
 			-- Client-only instances arrive as nil, use clear to set nil
-			if value == nil or isLocked(target, property) then
+			if value == nil then
 				return false
 			end
+			assert(not isLocked(target, property), `A player's {property} can't be changed.`)
+			if string.lower(property) == "parent" then
+				assertMovable(target)
+			end
 			(target :: any)[property] = value
+			-- Rows show these, and only some children are watched for them
+			if property == "Name" or property == "Enabled" then
+				serverContext.changed(target)
+			end
 			return true
 		end,
 		setpropertyattribute = function(_session, args)
@@ -118,6 +167,7 @@ function Actions.new(context)
 		ungroup = function(_session, args)
 			local model = assertInstance(args[1], "The model")
 			assert(model:IsA("Model") and not model:IsA("WorldRoot"), "Only models can be ungrouped.")
+			assertMovable(model)
 			local parent = assert(model.Parent, "The model has no parent.")
 			local children = model:GetChildren()
 			for _, child in children do
@@ -127,10 +177,11 @@ function Actions.new(context)
 			waitForReplication()
 			return children
 		end,
+		-- args: class name, parent, and whether a parent was sent
 		instancenew = function(_session, args)
-			local className, parent = args[1], args[2]
+			local className = args[1]
 			assert(type(className) == "string" and #className <= 100, "Invalid class name.")
-			assert(parent == nil or typeof(parent) == "Instance", "Invalid parent.")
+			local parent = parentArgument(args[2], args[3])
 			local ok, new = pcall(Instance.new, className)
 			assert(ok, `{className} can't be created.`)
 			new.Parent = parent

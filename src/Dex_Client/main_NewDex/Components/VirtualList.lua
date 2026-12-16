@@ -127,11 +127,15 @@ return function(scope, options)
 
 	local controller = { Frame = frame }
 
-	--- Scrolls just enough to show a row
-	function controller:ScrollTo(index: number)
+	--- Scrolls just enough to show a row, or puts it in the middle of the view if centered is true
+	function controller:ScrollTo(index: number, centered: boolean?)
 		layout()
-		local position = frame.CanvasPosition
-		local y = Window.reveal(index, rowHeight, position.Y, frame.AbsoluteWindowSize.Y)
+		local position, view = frame.CanvasPosition, frame.AbsoluteWindowSize.Y
+		local y = Window.reveal(index, rowHeight, position.Y, view)
+		if centered then
+			local bottom = math.max(0, #items:get() * rowHeight - view)
+			y = math.clamp((index - 1) * rowHeight - (view - rowHeight) / 2, 0, bottom)
+		end
 		frame.CanvasPosition = Vector2.new(position.X, y)
 	end
 

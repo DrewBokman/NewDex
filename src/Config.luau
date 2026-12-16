@@ -14,7 +14,8 @@ return {
 	Users = {},
 
 	-- Ranks by group role: { GroupId = 123, MinRank = 250, Rank = 3 } gives rank 3 to members of
-	-- group 123 whose role rank is 250 or higher. Group ranks are looked up when a player joins.
+	-- group 123 whose role rank is 250 or higher. MinRank is 1 (any member) or more; players outside
+	-- the group never match. Group ranks are looked up when a player joins.
 	Groups = {},
 
 	-- Rank for the owner of the game (the user who owns it, or the owner role of the group).
@@ -54,8 +55,11 @@ return {
 		-- bundled Lumen compiler otherwise. "Native" and "Bundled" force one of them.
 		-- Code run on clients always uses Lumen. Both understand modern Luau.
 		ServerCompiler = "Auto",
-		-- Print the name of the player and their code to the server output when they run it.
+		-- Print the name and user id of the player, where the code ran and its length to the server
+		-- output when they run code. Every player with Dex can read the server output.
 		LogToOutput = true,
+		-- Also print the code itself. Every player with Dex can read it, including ranks that can't run code.
+		LogSource = false,
 	},
 
 	RemoteSpy = {

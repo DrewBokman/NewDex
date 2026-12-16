@@ -1,10 +1,17 @@
--- Server version of ClientAccess. Values are fetched and then polled.
+--[[
+	Server version of ClientAccess. Values are fetched and then polled.
 
-local Server = require(script.Parent.Server)
+	Polls only refresh what Properties shows: the instances it compares, which are the first
+	MaxConflictCheck (a setting) of each class. Every selected instance, up to FETCH_LIMIT, is
+	fetched once when the selection changes, and again by Update before an edit that needs it.
+]]
+
 local RemoteInstance = require(script.Parent.RemoteInstance)
+local Server = require(script.Parent.Server)
+local Settings = require(script.Parent.Settings)
 local Signal = require(script.Parent.Parent.Core.Signal)
 
-local LIMIT = 50
+local LIMIT = 50 -- Instances per request, the most the server inspects at once
 local FETCH_LIMIT = 500
 
 local ServerAccess = {}
@@ -143,32 +150,72 @@ function ServerAccess:_fetch(items, first: number?): boolean
 	return true
 end
 
+--- Yields. Fetches the values of every instance in list, LIMIT at a time. When version is given, stops
+--- once the selection changes from that version. Returns whether it got to the end.
+function ServerAccess:_fetchAll(list, version: number?): boolean
+	for first = 1, #list, LIMIT do
+		if version and version ~= self._version then
+			return false
+		end
+		self:_fetch(list, first)
+	end
+	return version == nil or version == self._version
+end
+
+--- The instances Properties shows values of, in selection order: the first limit of each class. Properties
+--- compares that many instances for each class's rows, and the first of a class decides which rows it has.
+--- That also covers the first limit of every class they inherit from, and of the whole selection. limit
+--- defaults to the MaxConflictCheck setting. At most FETCH_LIMIT.
+function ServerAccess:_shown(items, limit: number?)
+	local count = limit or Settings.Properties.MaxConflictCheck
+	local shown, counts = {}, {}
+	for _, item in items do
+		if #shown >= FETCH_LIMIT then
+			break
+		end
+		local seen = counts[item.ClassName] or 0
+		if seen < count then
+			counts[item.ClassName] = seen + 1
+			table.insert(shown, item)
+		end
+	end
+	return shown
+end
+
+--- Fetches what Properties shows, then calls callback, then fetches the rest of the selection for edits.
+--- An older selection's fetches stop when a new one is prepared.
 function ServerAccess:_prepare(items, callback)
 	self._version += 1
 	local version = self._version
 	self._items = items
 	task.spawn(function()
-		for first = 1, math.min(#items, FETCH_LIMIT), LIMIT do
-			self:_fetch(items, first)
+		local shown = self:_shown(items)
+		if not self:_fetchAll(shown, version) then
+			return
 		end
-		if version == self._version then
-			callback()
+		callback()
+		local isShown, rest = {}, {}
+		for _, item in shown do
+			isShown[item] = true
 		end
+		for index = 1, math.min(#items, FETCH_LIMIT) do
+			if not isShown[items[index]] then
+				table.insert(rest, items[index])
+			end
+		end
+		self:_fetchAll(rest, version)
 	end)
 end
 
 --- Yields. Needed before editing part of a value.
 function ServerAccess:Update(objects)
-	for first = 1, math.min(#objects, FETCH_LIMIT), LIMIT do
-		self:_fetch(objects, first)
-	end
+	self:_fetchAll(table.move(objects, 1, math.min(#objects, FETCH_LIMIT), 1, {}))
 end
 
-function ServerAccess:Poll()
-	local items = self._items
-	for first = 1, math.min(#items, FETCH_LIMIT), LIMIT do
-		self:_fetch(items, first)
-	end
+--- Yields. Fetches the values Properties shows again (see _shown, limit replaces the setting).
+--- Stops if the selection changes meanwhile.
+function ServerAccess:Poll(limit: number?)
+	self:_fetchAll(self:_shown(self._items, limit), self._version)
 end
 
 return ServerAccess

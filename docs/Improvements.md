@@ -37,13 +37,20 @@ NewDex is the rebuilt Dex, taken out of Adonis.
   the game, plus `DescendantAdded`, `DescendantRemoving` and the deprecated `ItemChanged`.
 - Updates are batched every 0.1 s. Search runs in chunks, can be cancelled, and can update
   itself as instances are added.
-- Keyboard shortcuts: F2, Delete, Ctrl+X/C/D/G/U, Ctrl+Shift+V. The old explorer showed
-  shortcut labels (Cut was labelled "Ctrl+Z") but didn't handle the keys.
+- Keyboard shortcuts: Up and Down move the selection, Left and Right collapse and expand, Enter
+  toggles, Escape cancels picking an instance or clears the selection, Ctrl+A selects every row,
+  F2 renames, Delete or Backspace deletes, and Ctrl+X/C/D/G/U and Ctrl+Shift+V. The old explorer
+  showed shortcut labels (Cut was labelled "Ctrl+Z") but didn't handle the keys.
 - Drag to reparent has a threshold, a ghost label and supports several instances.
 - Context menu: Group, Ungroup (done on the server, so unstreamed children aren't lost), Select
   Children, Jump to Parent, Expand/Collapse All, Show Path, Teleport To, View Model, Select
-  Character, and a searchable Insert Object menu.
-- Click-to-select also works in the server view.
+  Character, and a searchable Insert Object menu. The path Show Path gives, and what Call Function
+  returned, can be selected and copied. The **…** button by the search box opens the menu too,
+  and on touch screens, touching and holding a row adds **Add to Selection** and **Remove from
+  Selection**.
+- Deleting asks first when it includes players, more than 10 instances, or anything in the
+  server view.
+- Click-to-select also works in the server view, and tapping a part selects it on touch screens.
 
 ## Properties
 

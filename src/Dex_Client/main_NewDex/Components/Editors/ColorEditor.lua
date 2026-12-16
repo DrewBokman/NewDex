@@ -45,6 +45,19 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			onApply(current())
 		end,
 		Build = function(scope, body)
+			--- Gives a cursor a white ring with a thin dark ring around it, so it shows on light and dark colors
+			local function ring(cursor: GuiObject, radius: string)
+				New(scope, "UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = cursor })
+				local outline = New(scope, "Frame", {
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0.5, 0.5),
+					Size = UDim2.new(1, 4, 1, 4),
+					Parent = cursor,
+				})
+				Corner(scope, outline, radius)
+				New(scope, "UIStroke", { Color = Color3.new(), Thickness = 1, Transparency = 0.3, Parent = outline })
+			end
+
 			-- callback gets x and y from 0 to 1
 			local function dragArea(object, callback)
 				scope:Connect(object.InputBegan, function(input)
@@ -98,7 +111,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 				Parent = square,
 			})
 			Corner(scope, cursor, "Full")
-			New(scope, "UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = cursor })
+			ring(cursor, "Full")
 			dragArea(square, function(x, y)
 				change({ S = x, V = 1 - y })
 			end)
@@ -125,7 +138,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 				Parent = hueBar,
 			})
 			Corner(scope, hueCursor, "Small")
-			New(scope, "UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = hueCursor })
+			ring(hueCursor, "Small")
 			dragArea(hueBar, function(x)
 				change({ H = x })
 			end)

@@ -14,16 +14,19 @@ server only.
 Gives the player Dex, or restarts it if they already have it. Returns `false` if their rank
 doesn't allow the `Dex` feature. They only get the windows their rank allows.
 
-### `NewDex.Revoke(player)`
+### `NewDex.Revoke(player, reason: string?)`
 
 Tells the player's client to close Dex, removes its GUI a few seconds later, and refuses their
-requests until they're given it again.
+requests until they're given it again. The player is shown `reason`, or "You no longer have access
+to Dex." without one.
 
 ### `NewDex.SetRank(player, rank: number?)`
 
 Replaces the rank the config gives the player, until they leave. `nil` goes back to the config's
 rank. If the new rank is lower than the rank they had when they were given Dex, or no longer
-allows Dex, Dex is revoked. If it no longer allows the Remote Spy, they stop getting calls.
+allows Dex, Dex is revoked. If it no longer allows the Remote Spy, they stop getting calls, and
+the Remote Spy window says so. If they have Dex open and the new rank allows a feature their copy
+doesn't have, they're told to open Dex again.
 
 ```lua
 -- From your own admin system
@@ -42,6 +45,10 @@ These read a player's rank, and check whether it allows `"Dex"`, `"RemoteSpy"` o
 
 Sets `remoteFunction.OnServerInvoke` to `handler` and records each invoke, with its arguments and
 what it returned. Roblox doesn't let the spy see RemoteFunction invokes any other way.
+
+The arguments are recorded before `handler` runs, so changes it makes to them don't show. An
+invoke whose handler errors is recorded with its error, and the same error is raised for the
+client.
 
 ```lua
 NewDex.RemoteSpy:WrapInvoke(ReplicatedStorage.GetInventory, function(player, category)
@@ -62,6 +69,10 @@ HitEvent:FireClient(player, damage, position)
 `direction` is `"ToServer"` or `"ToClient"`. `args` and `result` are `table.pack` results.
 Nothing is recorded, and almost no work is done, while nobody has the Remote Spy open.
 
+Events logged as `"ToClient"` for a player who is watching, or for no player in particular (as
+with `FireAllClients`), aren't sent to that watcher: their own client already records the events
+it receives.
+
 ## Custom actions
 
 `NewDex.Actions` holds what the client can ask the server to do. Each action is called as
@@ -79,3 +90,11 @@ end
 
 On the client, a Dex extension calls it with `Server.invoke("ResetData", player)`. See
 [Architecture.md](Architecture.md#extensions).
+
+Requests can't change, copy or remove NewDex's own instances: the NewDex script and its modules,
+the `Dex_Client` template, the three remotes in ReplicatedStorage, and the copies given to players.
+A request that names one of them is refused before the action runs, and the built-in actions
+also refuse to move, copy or remove anything that contains them.
+
+The built-in `close` action is sent by a copy of Dex that the player unloads, so the server stops
+sending it server output. Don't replace it.

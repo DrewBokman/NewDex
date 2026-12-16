@@ -3,17 +3,26 @@ local Motion = require(script.Parent.Parent.Theme.Motion)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
---- Hover and press colors. options: Base, Hover, Press (color names)
+--- Returns the State of a color given by its theme name, or the State itself
+local function resolve(color)
+	return if type(color) == "string" then Theme.color(color) else color
+end
+
+--[[
+	Hover and press colors. options: Base, Hover, Press, each a theme color name or a State of a Color3.
+	Colors given as States are opaque in Glass.
+]]
 return function(scope, button: GuiButton, options)
 	options = options or {}
 	local hovered, pressed = State.value(false), State.value(false)
-	local base = options.Base and Theme.color(options.Base)
-	local hover = Theme.color(options.Hover or "Hover")
-	local press = Theme.color(options.Press or "Press")
+	local base = options.Base and resolve(options.Base)
+	local hover = resolve(options.Hover or "Hover")
+	local press = resolve(options.Press or "Press")
 
 	-- The color name goal() picks, for its Glass transparency
 	local function goalName(): string?
-		return (pressed:get() and (options.Press or "Press")) or (hovered:get() and (options.Hover or "Hover")) or options.Base
+		local color = (pressed:get() and (options.Press or "Press")) or (hovered:get() and (options.Hover or "Hover")) or options.Base
+		return if type(color) == "string" then color else nil
 	end
 	local function goal()
 		local color = (pressed:get() and press) or (hovered:get() and hover) or base

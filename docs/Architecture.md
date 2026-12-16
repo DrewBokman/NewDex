@@ -48,10 +48,21 @@ The client calls `NewDex_Event` (a RemoteFunction) as `(action, ...)`. The serve
 3. Looks up the action in `Api.Actions`, by its lowercase name.
 4. Turns `{ DexRef = id }` arguments into the server instances they name, and turns instances
    in the result back into ids (`ServerContext.decode` and `encode`).
+5. Refuses arguments that are NewDex's own instances, except for `servercontext`. Actions also
+   refuse to move, copy or remove anything that contains them.
 
-`NewDex_LogEvent` streams server output to players with Dex, and tells a client to close Dex
-when it's revoked, and the console fetches the last
-500 lines when it opens. `NewDex_SpyEvent` carries Remote Spy batches.
+Each copy of Dex has a `DexSession` attribute, the id of the session the server gave it.
+`NewDex_LogEvent` carries:
+
+- `{ Logs, Dropped }`: a batch of server output, sent to every open copy every 0.1 seconds.
+  `Dropped` counts the messages left out to stay within the limits. The console also fetches the
+  last 500 lines when it opens.
+- `{ Close, Session, Reason }`: Dex was revoked. The copy for that session closes and shows the
+  reason.
+- `{ Notice, Session }`: something to tell the player, such as that their new rank allows more.
+
+A copy that the player unloads sends the `close` action with its session id, so the server stops
+sending it output. `NewDex_SpyEvent` carries Remote Spy batches.
 
 ## Server view
 
@@ -61,9 +72,9 @@ session that maps instances to numeric ids. Ids are never reused. The client ask
 | Request | Answer |
 |---|---|
 | `children(id, watch)` | The children's descriptions: id, name, class, whether it has children, parent id, enabled. Optionally watches the instance for changes. |
-| `changes()` | The children of watched instances that changed since the last call. |
+| `changes()` | The children of watched instances that changed since the last call, as differences: `{ Id, Added, Removed, Count }`, after the first full list. |
 | `inspect(ids, properties)` | Property values, attributes and tags for up to 50 instances. |
-| `search(query)` | Up to 500 matches, searched in chunks. A newer search cancels the older one. |
+| `search(query)` | `{ Results, Truncated }`: up to 500 matches, and whether there were more. Searched in chunks; a newer search cancels the older one. |
 | `locate(instance)`, `describe(id)` | The chain from `game` to an instance. |
 
 Sessions that make no request for 15 seconds are dropped. The client starts a new one if it's
@@ -79,8 +90,10 @@ calls it with:
 | `Scope` | Dex's root scope. |
 | `API` | Reflection data. |
 | `Overlay` | A ScreenGui for menus and dialogs. |
-| `Console` | `{ Window, Content, View, Footer, AddButton }` of the Console. |
-| `AddWindow(options)` | Adds a window and a launcher entry. `options` has `Title`, `Size`, `Dock` and `Build(scope, content)`. |
+| `Portable` | Whether Dex runs without the NewDex server. |
+| `Console` | `{ Window, Content, View, Footer, AddButton, Log }` of the Console. `Log(context, message, messageType)` adds a line to the `"Client"` or `"Server"` log. |
+| `AddWindow(options)` | Adds a window and a launcher entry. `options` has `Title`, `Size`, `Dock` and `Build(scope, content)`. Returns the window: `Open` (a State), `Show()`, which opens it or brings it into view, and `IsShown()`. `Console.Window` has the same fields. |
+| `AddUnloadCheck(check)` | `check()` is asked before the player unloads Dex, and returns what would be lost, such as unsaved work, or `nil`. The Unload Dex dialog shows it. |
 
 Code execution and the Remote Spy are both extensions. The server removes an extension from a
 player's copy when their rank doesn't allow its feature. A failing extension is warned about and

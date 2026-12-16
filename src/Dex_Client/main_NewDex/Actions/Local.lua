@@ -30,7 +30,8 @@ return function()
 		end,
 		copy = function(target)
 			assertNotPlayer(assertInstance(target, "The target"))
-			table.insert(clipboard, assert(target:Clone(), "This instance can't be copied."))
+			local new = assert(target:Clone(), "This instance can't be copied.")
+			table.insert(clipboard, new)
 			return true
 		end,
 		paste = function(parent)
@@ -65,9 +66,10 @@ return function()
 					end
 				end
 			end
-			if value == nil or target:IsA("Player") then
+			if value == nil then
 				return false
 			end
+			assertNotPlayer(target);
 			(target :: any)[property] = value
 			return true
 		end,

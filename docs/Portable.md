@@ -23,7 +23,7 @@ other players, so it can't be used to change your game for anyone else.
 | Console | Client output | Client and server output |
 | Remote Spy | Calls the server sends to this client | Calls in both directions |
 | Code execution | On this client, compiled by Lumen on the client | On the server or the client |
-| Saved scripts | Until Dex closes | Until the player leaves |
+| Saved scripts | Until Dex is unloaded | Until the player leaves |
 | Who gets it | Every player | Players with a rank |
 
 Requests that need the server, like running code on the server or the server view, are refused

@@ -54,8 +54,11 @@ local function endsExpression(token): boolean
 		or (kind == "Keyword" and (text == "end" or text == "true" or text == "false" or text == "nil"))
 end
 
--- Expression or statement after this token?
+-- Expression or statement after this token? The 'then' and 'else' of an if-expression are followed by expressions.
 local function expectsExpression(token): boolean
+	if token and token.InExpression then
+		return true
+	end
 	return token ~= nil
 		and not endsExpression(token)
 		and token.Text ~= ";"
@@ -65,9 +68,12 @@ end
 --[[
 	Returns diagnostics and { Declarations, Globals }
 	Diagnostics are { Severity, Message, Start, Finish, Line, Column }
-	Declarations are { Name, Kind, Start, Line, ScopeFinish }
+	Declarations are { Name, Kind, Start, Line, ScopeFinish, Visible? }
+		Start is the end of the name. A local declared by 'local' can be used from Visible on, which is where
+		the next statement starts, or math.huge if its statement is still being written at the end of the code.
+	options.Tokens are the source's tokens from Lexer.tokenize, if they're already known. Marks are added to them.
 ]]
-function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)? }?)
+function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?, Tokens: { any }? }?)
 	local isGlobal = options and options.IsGlobal
 	local diagnostics, declarations, assigned = {}, {}, {}
 	local tokens = {}
@@ -83,7 +89,7 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 		})
 	end
 
-	for _, token in Lexer.tokenize(source) do
+	for _, token in options and options.Tokens or Lexer.tokenize(source) do
 		if token.Kind == "Comment" then
 			if token.Unfinished then
 				report("Error", token, "This comment isn't closed")
@@ -93,35 +99,6 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 				report("Error", token, "This string isn't closed")
 			end
 			table.insert(tokens, token)
-		end
-	end
-
-	-- Find global assignments first, they can be used earlier in a function
-	do
-		local braces = {}
-		for index, token in tokens do
-			local text = token.Text
-			if token.Kind == "Symbol" and (text == "(" or text == "[" or text == "{") then
-				table.insert(braces, text)
-			elseif token.Kind == "Symbol" and CLOSERS[text] then
-				table.remove(braces)
-			elseif token.Kind == "Name" then
-				local previous, following = tokens[index - 1], tokens[index + 1]
-				local isMember = previous and (previous.Text == "." or previous.Text == ":")
-				local isLocal = previous and previous.Text == "local"
-				local isField = braces[#braces] == "{"
-					and previous
-					and (previous.Text == "{" or previous.Text == "," or previous.Text == ";")
-				if not isMember and not isLocal and not isField and following and following.Text == "=" then
-					assigned[token.Text] = true
-				elseif previous and previous.Text == "function" then
-					local before = tokens[index - 2]
-					local isPath = following and (following.Text == "." or following.Text == ":")
-					if not (before and before.Text == "local") and not isPath then
-						assigned[token.Text] = true
-					end
-				end
-			end
 		end
 	end
 
@@ -149,10 +126,11 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 		return declaration
 	end
 
-	local function flush()
+	-- Declares the names of the innermost pending 'local', which can be used from visible on
+	local function flush(visible)
 		local statement = table.remove(pending)
 		for _, token in statement.Names do
-			declare(statement.Block, token, "Local")
+			declare(statement.Block, token, "Local").Visible = visible
 		end
 	end
 
@@ -248,8 +226,19 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 			index += 1 -- type T = | "a" | "b"
 		end
 		while tokens[index] do
-			local token = tokens[index]
-			if token.Text == "(" then
+			local token, following = tokens[index], tokens[index + 1]
+			if token.Text == "<" then
+				-- A generic function, like <T>(T) -> T. Its parameters follow.
+				index = skipBalanced(index, "<", ">")
+				continue
+			elseif
+				token.Text == "..."
+				and following
+				and (following.Kind == "Name" or following.Kind == "String" or following.Text == "(" or following.Text == "{")
+			then
+				index += 1 -- A pack of values of a type, like ...number
+				continue
+			elseif token.Text == "(" then
 				index = skipBalanced(index, "(", ")")
 			elseif token.Text == "{" then
 				index = skipBalanced(index, "{", "}")
@@ -361,10 +350,120 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 		return position
 	end
 
+	-- Reads names that each may have a type, as in 'local a: number, b' or 'for k, v'.
+	-- skip skips the types. Returns the name tokens and the index after them.
+	local function readNames(index, skip)
+		local names = {}
+		while tokens[index] and tokens[index].Kind == "Name" do
+			table.insert(names, tokens[index])
+			index += 1
+			if tokens[index] and tokens[index].Text == ":" then
+				index = skip(index + 1)
+			end
+			if tokens[index] and tokens[index].Text == "," then
+				index += 1
+			else
+				break
+			end
+		end
+		return names, index
+	end
+
+	-- If a type alias such as 'type T<A = string> = { A }' starts at index, returns the index after it.
+	-- skip skips the aliased type.
+	local function skipAlias(index, skip)
+		local name, after = tokens[index + 1], tokens[index + 2]
+		if
+			tokens[index].Text ~= "type"
+			or not (name and name.Kind == "Name")
+			or not (after and (after.Text == "=" or after.Text == "<"))
+		then
+			return nil
+		end
+		local position = index + 2
+		if after.Text == "<" then
+			position = skipBalanced(position, "<", ">")
+		end
+		if tokens[position] and tokens[position].Text == "=" then
+			position = skip(position + 1)
+		end
+		return position
+	end
+
+	-- Could a statement start after this token? Used before the main pass, which knows better.
+	local function endsStatement(token): boolean
+		return token == nil
+			or token.Text == ";"
+			or (token.Kind == "Keyword" and BEFORE_STATEMENT[token.Text])
+			or endsExpression(token)
+	end
+
+	-- Global assignments are found first, they can be used earlier in a function.
+	-- Only names that are assigned to count, not the names that 'local', 'for' and 'type' declare.
+	do
+		local braces = {}
+		local index = 1
+		while index <= #tokens do
+			local token = tokens[index]
+			local text, kind = token.Text, token.Kind
+			local previous, following = tokens[index - 1], tokens[index + 1]
+			if kind == "Symbol" and (text == "(" or text == "[" or text == "{") then
+				table.insert(braces, text)
+			elseif kind == "Symbol" and CLOSERS[text] then
+				table.remove(braces)
+			elseif
+				kind == "Keyword"
+				and (text == "for" or (text == "local" and not (following and following.Text == "function")))
+			then
+				local _, after = readNames(index + 1, skipTypeTokens)
+				index = after
+				continue
+			elseif kind == "Name" then
+				local alias = if text == "type" then skipAlias(index, skipTypeTokens) else nil
+				if alias then
+					index = alias
+					continue
+				end
+				local isMember = previous and (previous.Text == "." or previous.Text == ":")
+				local isField = braces[#braces] == "{"
+					and previous
+					and (previous.Text == "{" or previous.Text == "," or previous.Text == ";")
+				if not isMember and not isField and following and following.Text == "=" then
+					assigned[text] = true
+				elseif not isMember and not isField and following and following.Text == "," and endsStatement(previous) then
+					-- a, b = 1, 2
+					local names, position = {}, index
+					while tokens[position] and tokens[position].Kind == "Name" and tokens[position + 1] do
+						table.insert(names, tokens[position].Text)
+						local separator = tokens[position + 1].Text
+						if separator == "=" then
+							for _, name in names do
+								assigned[name] = true
+							end
+							break
+						elseif separator ~= "," then
+							break
+						end
+						position += 2
+					end
+				elseif previous and previous.Text == "function" then
+					local before = tokens[index - 2]
+					local isPath = following and (following.Text == "." or following.Text == ":")
+					if not (before and before.Text == "local") and not isPath then
+						assigned[text] = true
+					end
+				end
+			end
+			index += 1
+		end
+	end
+
 	local function startsStatement(index)
 		local token, previous = tokens[index], tokens[index - 1]
 		if token.Kind == "Keyword" then
-			if STATEMENT_KEYWORDS[token.Text] then
+			if (token.Text == "else" or token.Text == "elseif") and top().Kind == "ifexpr" then
+				return false -- Part of an if-expression
+			elseif STATEMENT_KEYWORDS[token.Text] then
 				return true
 			elseif token.Text == "if" or token.Text == "function" then
 				return not expectsExpression(previous)
@@ -385,7 +484,7 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 			closeBlock(current, token.Start)
 		end
 		while #pending > 0 and #brackets == pending[#pending].Depth and startsStatement(index) do
-			flush()
+			flush(token.Start)
 		end
 		current = top()
 
@@ -395,19 +494,7 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 					index = readFunction(index + 1, true, false)
 					continue
 				end
-				local names, position = {}, index + 1
-				while tokens[position] and tokens[position].Kind == "Name" do
-					table.insert(names, tokens[position])
-					position += 1
-					if tokens[position] and tokens[position].Text == ":" then
-						position = skipType(position + 1)
-					end
-					if tokens[position] and tokens[position].Text == "," then
-						position += 1
-					else
-						break
-					end
-				end
+				local names, position = readNames(index + 1, skipType)
 				if #names == 0 then
 					report("Error", following or token, "A name is expected after 'local'")
 				end
@@ -426,6 +513,9 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 			elseif text == "then" then
 				if (current.Kind == "if" or current.Kind == "ifexpr") and current.AwaitThen then
 					current.AwaitThen = false
+					if current.Kind == "ifexpr" then
+						token.InExpression = true
+					end
 				else
 					report("Error", token, "'then' without 'if' or 'elseif'")
 				end
@@ -438,6 +528,7 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 				end
 			elseif text == "else" then
 				if current.Kind == "ifexpr" then
+					token.InExpression = true
 					table.remove(blocks)
 				elseif current.Kind == "if" then
 					closeScope(current, token.Start)
@@ -448,18 +539,9 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 				push("while", token, { AwaitDo = true })
 			elseif text == "for" then
 				local block = push("for", token, { AwaitDo = true })
-				local position = index + 1
-				while tokens[position] and tokens[position].Kind == "Name" do
-					declare(block, tokens[position], "Loop")
-					position += 1
-					if tokens[position] and tokens[position].Text == ":" then
-						position = skipType(position + 1)
-					end
-					if tokens[position] and tokens[position].Text == "," then
-						position += 1
-					else
-						break
-					end
+				local names, position = readNames(index + 1, skipType)
+				for _, name in names do
+					declare(block, name, "Loop")
 				end
 				-- for i = 1, 10
 				if tokens[position] and tokens[position].Text == "=" then
@@ -509,24 +591,12 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 				and (previous.Text == "{" or previous.Text == "," or previous.Text == ";")
 				and brackets[#brackets]
 				and brackets[#brackets].Text == "{"
+			local alias = if text == "type" then skipAlias(index, skipType) else nil
 			if text == "export" and following and following.Text == "type" then
 				index += 1
 				continue
-			elseif
-				text == "type"
-				and following
-				and following.Kind == "Name"
-				and tokens[index + 2]
-				and (tokens[index + 2].Text == "=" or tokens[index + 2].Text == "<")
-			then
-				local position = index + 2
-				if tokens[position].Text == "<" then
-					position = skipBalanced(position, "<", ">")
-				end
-				if tokens[position] and tokens[position].Text == "=" then
-					position = skipType(position + 1)
-				end
-				index = position
+			elseif alias then
+				index = alias
 				continue
 			elseif not isMember and not isField then
 				resolve(token)
@@ -550,7 +620,12 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 				index = skipType(index + 1)
 				continue
 			elseif text == "@" then
-				index += 2 -- An attribute, such as @native
+				-- An attribute, such as @native or @[native]
+				if following and following.Text == "[" then
+					index = skipBalanced(index + 1, "[", "]")
+				else
+					index += 2
+				end
 				continue
 			elseif text == "=" then
 				local awaiting = (current.AwaitThen or (current.AwaitDo and current.Kind == "while"))
@@ -567,8 +642,10 @@ function Linter.lint(source: string, options: { IsGlobal: ((string) -> boolean)?
 		index += 1
 	end
 
+	-- A 'local' that's still being written at the end doesn't declare its names yet
+	local visible = if endsExpression(tokens[#tokens]) then #source + 1 else math.huge
 	while #pending > 0 do
-		flush()
+		flush(visible)
 	end
 	local finish = #source + 1
 	while #blocks > 1 do

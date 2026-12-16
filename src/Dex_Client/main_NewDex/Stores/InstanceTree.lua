@@ -5,7 +5,9 @@ local Signal = require(script.Parent.Parent.Core.Signal)
 local State = require(script.Parent.Parent.Core.State)
 
 local UPDATE_INTERVAL = 0.1
-local SEARCH_UPDATE_INTERVAL = 1
+local SEARCH_DELAY = 0.3 -- After the last key, so typing doesn't start a search per key
+local SEARCH_UPDATE_INTERVAL = 1 -- Shortest time between automatic searches
+local SEARCH_LIMIT = 1000 -- Matches shown at most
 local EXPAND_LIMIT = 5000
 local SEARCH_CHUNK = 4000
 
@@ -36,6 +38,10 @@ function InstanceTree.new(scope, settings, rmd)
 		Query = State.value(""),
 		Searching = State.value(false),
 		Notice = State.value(""),
+		--- Always false: the client's tree has nothing to load. Here so both trees can be shown the same way.
+		Loading = State.value(false),
+		--- Always nil, see Loading
+		Problem = State.value(nil),
 		--- Fired with a row index to scroll to
 		Revealed = Signal.new(),
 		_scope = scope,
@@ -46,8 +52,14 @@ function InstanceTree.new(scope, settings, rmd)
 		_changes = {}, -- [expanded instance] = set of children that came or went since
 		_rowOf = setmetatable({}, { __mode = "k" }), -- Last row of each instance
 		_found = nil, -- [instance] = its children that are, or lead to, search results
+		_foundLimited = false, -- The search stopped at SEARCH_LIMIT matches
 		_collapsed = {}, -- [instance] = true while collapsed in the search results
 		_search = 0,
+		_scanning = false, -- A search is going through the game
+		_shown = true, -- Searches are only repeated while the tree is shown
+		_rerunPending = false, -- The game changed since the last search
+		_rerunScheduled = false,
+		_nextRerun = 0, -- os.clock() before which no search is repeated
 		_revealing = nil,
 	}, InstanceTree)
 
@@ -56,13 +68,13 @@ function InstanceTree.new(scope, settings, rmd)
 	end)
 	local searchAgain = Batch(scope, SEARCH_UPDATE_INTERVAL, function()
 		if self._found and settings.Explorer.AutoUpdateSearch then
-			self:_runSearch()
+			self:_rerun()
 		end
 	end)
 
 	scope:Add(self.Query:onChange(function()
 		table.clear(self._collapsed)
-		self:_runSearch()
+		self:_searchSoon()
 	end))
 	scope:Connect(game.DescendantAdded, searchAgain)
 	scope:Connect(game.DescendantRemoving, searchAgain)
@@ -153,6 +165,7 @@ function InstanceTree:_rebuild()
 	end
 	visit(game, 1)
 
+	self.Notice:set(if self._found and self._foundLimited then `Showing the first {SEARCH_LIMIT} matches` else "")
 	self.MaxDepth:set(maxDepth)
 	self.Rows:set(rows)
 
@@ -178,21 +191,80 @@ function InstanceTree:_forget(instance)
 	end
 end
 
--- Spread over several frames. A new search cancels the old one.
-function InstanceTree:_runSearch()
+--- Searches for the query after a short pause. An empty query shows the whole tree again at once.
+function InstanceTree:_searchSoon()
+	self._search += 1
+	local search = self._search
+	if self.Query:get() == "" then
+		self:_runSearch()
+		return
+	end
+	self.Searching:set(true)
+	task.delay(SEARCH_DELAY, function()
+		if search == self._search and not self._scope:IsDestroyed() then
+			self:_runSearch()
+		end
+	end)
+end
+
+--- Repeats the search because the game changed. Waits for the running search to end, for the tree to be
+--- shown, and for some time after the last search, in proportion to how long that one took.
+function InstanceTree:_rerun()
+	self._rerunPending = true
+	if self._scanning or not self._shown or self._rerunScheduled then
+		return
+	end
+	self._rerunScheduled = true
+	task.delay(math.max(0, self._nextRerun - os.clock()), function()
+		self._rerunScheduled = false
+		if
+			self._rerunPending
+			and self._found
+			and not self._scanning
+			and self._shown
+			and not self._scope:IsDestroyed()
+			and self._settings.Explorer.AutoUpdateSearch
+		then
+			self:_runSearch(true)
+		end
+	end)
+end
+
+--- Tells the tree whether it can be seen. Searches are only repeated while it is.
+function InstanceTree:SetShown(shown: boolean)
+	if self._shown == shown then
+		return
+	end
+	self._shown = shown
+	if shown and self._rerunPending and self._found then
+		self:_rerun()
+	end
+end
+
+-- Spread over several frames. A new search cancels the old one. quiet: a repeat, which doesn't show "Searching".
+function InstanceTree:_runSearch(quiet: boolean?)
 	self._search += 1
 	local search, query = self._search, string.lower(self.Query:get())
 	if query == "" then
 		self._found = nil
+		self._foundLimited = false
+		self._scanning = false
+		self._rerunPending = false
 		self.Searching:set(false)
 		self._update()
 		return
 	end
 
-	self.Searching:set(true)
+	if not quiet then
+		self.Searching:set(true)
+	end
+	self._scanning = true
+	self._rerunPending = false
+	local started = os.clock()
 	task.spawn(function()
 		local unsorted = {}
 		local included = { [game] = true }
+		local matches, limited = 0, false
 		for index, instance in game:GetDescendants() do
 			if index % SEARCH_CHUNK == 0 then
 				task.wait()
@@ -202,6 +274,11 @@ function InstanceTree:_runSearch()
 			end
 			local ok, name = pcall(readName, instance)
 			if ok and string.find(string.lower(name), query, 1, true) then
+				if matches == SEARCH_LIMIT then
+					limited = true -- One more than can be shown
+					break
+				end
+				matches += 1
 				local current = instance
 				while current and not included[current] do
 					included[current] = true
@@ -214,14 +291,23 @@ function InstanceTree:_runSearch()
 				end
 			end
 		end
+		if search ~= self._search or self._scope:IsDestroyed() then
+			return
+		end
 
 		local found = {}
 		for parent, children in unsorted do
 			found[parent] = self:_entries(children)
 		end
 		self._found = found
+		self._foundLimited = limited
+		self._scanning = false
+		self._nextRerun = os.clock() + math.max(SEARCH_UPDATE_INTERVAL, (os.clock() - started) * 2)
 		self.Searching:set(false)
 		self._update()
+		if self._rerunPending then
+			self:_rerun()
+		end
 	end)
 end
 
@@ -255,15 +341,20 @@ function InstanceTree:_setExpanded(instance, expanded)
 	elseif not self._expanded[instance] then
 		local connections = self._scope:Child()
 		local function changed(child)
-			local changes = self._changes[instance] or {}
-			changes[child] = true
-			self._changes[instance] = changes
-			self._update()
+			self:_markChanged(instance, child)
 		end
 		connections:Connect(instance.ChildAdded, changed)
 		connections:Connect(instance.ChildRemoved, changed)
 		self._expanded[instance] = connections
 	end
+end
+
+--- Marks a child of an expanded instance to be put back in its place on the next rebuild.
+function InstanceTree:_markChanged(parent: Instance, child: Instance)
+	local changes = self._changes[parent] or {}
+	changes[child] = true
+	self._changes[parent] = changes
+	self._update()
 end
 
 function InstanceTree:SetAllExpanded(instances: { Instance }, expanded: boolean)
@@ -307,9 +398,15 @@ function InstanceTree:IsDisabled(instance: Instance): boolean
 	return instance:IsA("BaseScript") and not instance.Enabled
 end
 
---- Runs callback when the row needs to update
+--- Runs callback when the row needs to update. A renamed instance also moves to its new place when sorting.
 function InstanceTree:Watch(scope, instance: Instance, callback)
-	scope:Connect(instance:GetPropertyChangedSignal("Name"), callback)
+	scope:Connect(instance:GetPropertyChangedSignal("Name"), function()
+		callback()
+		local parent = instance.Parent
+		if parent and self._children[parent] and self._settings.Explorer.Sorting then
+			self:_markChanged(parent, instance)
+		end
+	end)
 	scope:Connect(instance.ChildAdded, callback)
 	scope:Connect(instance.ChildRemoved, callback)
 	if instance:IsA("BaseScript") then

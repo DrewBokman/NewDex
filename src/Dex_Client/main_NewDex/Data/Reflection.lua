@@ -40,6 +40,7 @@ local function isPermitted(capabilities: SecurityCapabilities, permit: SecurityC
 end
 
 -- Converts a ReflectionType into Dex's { Name, Category } format. Returns nil for types scripts can't represent.
+-- Asset ids (ContentId) are strings marked with Asset = true, so a number alone can be turned into one.
 local function convertType(reflectedType)
 	local engineType, scriptType = reflectedType.EngineType, reflectedType.ScriptType
 
@@ -62,7 +63,11 @@ local function convertType(reflectedType)
 		end
 	end
 
-	return { Name = name, Category = PRIMITIVE_TYPES[name] and "Primitive" or "DataType" }
+	return {
+		Name = name,
+		Category = PRIMITIVE_TYPES[name] and "Primitive" or "DataType",
+		Asset = if engineType == "ContentId" then true else nil,
+	}
 end
 
 -- Converts a ReflectedProperty. Returns nil if scripts with the given capabilities can't read it.

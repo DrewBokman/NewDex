@@ -46,7 +46,7 @@ return function(scope, content: Frame, context)
 	local autoRotate, autoRefresh, locked = State.value(true), State.value(false), State.value(false)
 	local rotationX, rotationY, zoom = -0.3, 0.6, 1
 	local center, radius = Vector3.zero, 1
-	local dragging = false
+	local drags = 0 -- Pointers held down on the viewer
 
 	local camera = New(scope, "Camera", { FieldOfView = FIELD_OF_VIEW })
 	local viewport = New(scope, "ViewportFrame", {
@@ -109,17 +109,24 @@ return function(scope, content: Frame, context)
 			sinceRefresh = 0
 			show()
 		end
-		if autoRotate:get() and not dragging then
+		if autoRotate:get() and (drags == 0 or locked:get()) then
 			rotationY += ROTATION_SPEED * delta
 		end
-		local distance = radius / math.sin(math.rad(FIELD_OF_VIEW / 2)) * 1.1 * zoom
+		-- The field of view is vertical, so a viewer taller than it's wide has to fit the model's width instead
+		local size = viewport.AbsoluteSize
+		local aspect = if size.X > 0 and size.Y > 0 then math.min(1, size.X / size.Y) else 1
+		local halfAngle = math.atan(math.tan(math.rad(FIELD_OF_VIEW / 2)) * aspect)
+		local distance = radius / math.sin(halfAngle) * 1.1 * zoom
 		local rotation = CFrame.Angles(0, rotationY, 0) * CFrame.Angles(rotationX, 0, 0)
 		camera.CFrame = CFrame.new(center) * rotation * CFrame.new(0, 0, distance)
 		camera.Focus = CFrame.new(center)
 	end)
 
+	-- Zooms in by steps, or out for negative steps. Does nothing while the camera is locked.
 	local function changeZoom(steps)
-		zoom = math.clamp(zoom * 0.88 ^ steps, 0.02, 20)
+		if not locked:get() then
+			zoom = math.clamp(zoom * 0.88 ^ steps, 0.02, 20)
+		end
 	end
 	local function toggle(text, state)
 		return {
@@ -157,27 +164,33 @@ return function(scope, content: Frame, context)
 	end
 
 	local surface = New(scope, "TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
+	-- Each pointer rotates by how far it moved since its last move, and only while it's the only one down,
+	-- so two fingers pinching to zoom don't also turn the model
 	scope:Connect(surface.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton2 then
 			openMenu(Input.pointer())
-		elseif Input.isPrimary(input) and not locked:get() then
-			local startX, startY = rotationX, rotationY
-			dragging = true
-			Input.drag(scope, input, function(_, delta)
-				rotationY = startY - delta.X * 0.01
-				rotationX = math.clamp(startX - delta.Y * 0.01, -math.pi / 2 + 0.05, math.pi / 2 - 0.05)
+		elseif Input.isPrimary(input) then
+			local last = input.Position
+			drags += 1
+			Input.drag(scope, input, function(position)
+				local moved = position - last
+				last = position
+				if drags == 1 and not locked:get() then
+					rotationY -= moved.X * 0.01
+					rotationX = math.clamp(rotationX - moved.Y * 0.01, -math.pi / 2 + 0.05, math.pi / 2 - 0.05)
+				end
 			end, function()
-				dragging = false
+				drags -= 1
 			end)
 		end
 	end)
 	scope:Connect(surface.InputChanged, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseWheel and not locked:get() then
+		if input.UserInputType == Enum.UserInputType.MouseWheel then
 			changeZoom(input.Position.Z * (if Input.isShiftDown() then 4 else 1))
 		end
 	end)
 	scope:Connect(surface.TouchPinch, function(_, scale, velocity)
-		if not locked:get() and scale then
+		if scale then
 			changeZoom(velocity * 0.1)
 		end
 	end)

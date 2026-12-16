@@ -2,9 +2,10 @@ local Corner = require(script.Parent.Parent.Components.Corner)
 local Label = require(script.Parent.Parent.Components.Label)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
---- Returns setProgress(text, progress) and close()
+--- Returns setProgress(text, progress), close(), and fail(text), which shows why Dex couldn't start
 return function(scope, parent: Instance, version: string)
 	local gui = New(scope, "ScreenGui", { Name = "Dex_Loading", DisplayOrder = 101000, Parent = parent })
 	local panel = New(scope, "Frame", {
@@ -33,9 +34,14 @@ return function(scope, parent: Instance, version: string)
 		TextColor3 = Theme.color("TextMuted"),
 		Parent = panel,
 	})
+	local failed = State.value(false)
 	local status = Label(scope, {
 		Position = UDim2.fromOffset(20, 78),
 		Size = UDim2.new(1, -40, 0, 18),
+		-- Follows the theme like Theme.color, and turns Danger if Dex couldn't start
+		TextColor3 = State.computed(scope, { failed, Theme.Mode }, function(isFailed)
+			return Theme.color(if isFailed then "Danger" else "Text"):get()
+		end),
 		Parent = panel,
 	})
 	local track = New(scope, "Frame", {
@@ -65,5 +71,15 @@ return function(scope, parent: Instance, version: string)
 			scope:Destroy()
 		end)
 	end
-	return setProgress, close
+	local function fail(text: string)
+		failed:set(true)
+		track.Visible = false
+		-- Two lines, where the progress bar was
+		status.Size = UDim2.new(1, -40, 0, 36)
+		status.TextTruncate = Enum.TextTruncate.None
+		status.TextWrapped = true
+		status.TextYAlignment = Enum.TextYAlignment.Top
+		status.Text = text
+	end
+	return setProgress, close, fail
 end

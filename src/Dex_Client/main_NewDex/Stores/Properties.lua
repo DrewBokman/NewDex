@@ -3,10 +3,36 @@
 	Property rows are also used for attributes, and for parts of a value like Position.X
 ]]
 
+local RunService = game:GetService("RunService")
+
 local Batch = require(script.Parent.Parent.Core.Batch)
 local PropertyTypes = require(script.Parent.PropertyTypes)
 local Server = require(script.Parent.Server)
+local Signal = require(script.Parent.Parent.Core.Signal)
 local State = require(script.Parent.Parent.Core.State)
+
+local PARALLEL_LIMIT = 32 -- Server requests in flight at once, when a change is made to many instances
+local PHYSICS_INTERVAL = 0.25 -- Seconds between reads of values that physics changes, in the client view
+-- Properties that physics changes without firing a changed signal, so the client view reads them again
+local PHYSICS_PROPERTIES = {
+	Position = true,
+	CFrame = true,
+	Orientation = true,
+	Rotation = true,
+	AssemblyLinearVelocity = true,
+	AssemblyAngularVelocity = true,
+	AssemblyCenterOfMass = true,
+	Velocity = true,
+	RotVelocity = true,
+	WorldPivot = true,
+	WorldPosition = true,
+	WorldCFrame = true,
+	WorldOrientation = true,
+	WorldAxis = true,
+	WorldSecondaryAxis = true,
+	TransformedCFrame = true,
+	TransformedWorldCFrame = true,
+}
 
 local Properties = {}
 Properties.__index = Properties
@@ -16,11 +42,94 @@ function Properties.isSameRow(a, b): boolean
 	return a.Key == b.Key and a.Objects == b.Objects and a.Expanded == b.Expanded and a.Type == b.Type
 end
 
+--- Whether two lists hold the same instances in the same order
+local function isSameList(a, b): boolean
+	if #a ~= #b then
+		return false
+	end
+	for index, item in a do
+		if item ~= b[index] then
+			return false
+		end
+	end
+	return true
+end
+
+--- The name of what a row changes, like Position.X
+local function labelOf(row): string
+	return table.concat({ row.Name, table.unpack(row.Path) }, ".")
+end
+
+--- Removes where an error was raised from its message, which only matters to Dex's own code
+local function clean(reason: any): string
+	return (string.gsub(tostring(reason), "^[^\n]-:%d+: ", ""))
+end
+
+--- Whether a server error means the instance or value only exists on this client, so it reached the server as nil
+local function isClientOnly(reason: any): boolean
+	local text = tostring(reason)
+	return string.find(text, "must be an instance", 1, true) ~= nil
+		or string.find(text, "isn't on the server", 1, true) ~= nil
+end
+
+--[[
+	Why a change to one instance failed, or nil if it was made.
+	applied: whether this client made the change. nil in the server view, where only the server does.
+	localProblem: why this client couldn't, if it couldn't.
+	ok, result: what Server.invoke returned.
+]]
+function Properties.writeProblem(applied: boolean?, localProblem: string?, ok: boolean, result: any): string?
+	if applied or (ok and result ~= false) then
+		return nil
+	elseif not ok and not (localProblem and isClientOnly(result)) then
+		return clean(result)
+	end
+	return localProblem or "The server refused the change."
+end
+
+--[[
+	Calls run(item) for every item and returns once all of them are done. Up to PARALLEL_LIMIT run at
+	once, as each may wait for the server. An error in one is reported without stopping the others.
+]]
+local function each(items, run: (any) -> ())
+	local total, claimed, running = #items, 0, 0
+	local caller, waiting = coroutine.running(), false
+	local function work()
+		while claimed < total do
+			claimed += 1
+			local item = items[claimed]
+			local ok, problem = pcall(run, item)
+			if not ok then
+				task.spawn(error, problem, 0)
+			end
+		end
+		running -= 1
+		if running == 0 and waiting then
+			waiting = false
+			if coroutine.status(caller) == "suspended" then
+				task.spawn(caller)
+			end
+		end
+	end
+	for _ = 1, math.min(total, PARALLEL_LIMIT) do
+		running += 1
+		task.spawn(work)
+	end
+	if running > 0 then
+		waiting = true
+		coroutine.yield()
+	end
+end
+
 --- access is ClientAccess or a ServerAccess
 function Properties.new(scope, selection, settings, api, rmd, access)
 	local self = setmetatable({
 		Rows = State.value({}),
 		Query = State.value(""),
+		--- True while the values of a new selection are fetched from the server. Rows is empty meanwhile.
+		Loading = State.value(false),
+		--- Fired with a row's key and a message when a change to it couldn't be made
+		Problem = Signal.new(),
 		_access = access,
 		_selection = selection,
 		_settings = settings,
@@ -33,6 +142,9 @@ function Properties.new(scope, selection, settings, api, rmd, access)
 			["Sound.SoundId"] = true,
 			["AudioPlayer.Asset"] = true,
 		},
+		_searchCollapsed = {}, -- Categories closed during a search, until the search is cleared
+		_generation = 0, -- Goes up when other instances are selected, rows of an older selection can't be changed
+		_shownTags = {}, -- The tags the rows were made with, to notice when a script changes them
 		_readable = {},
 		_types = {},
 	}, Properties)
@@ -44,7 +156,8 @@ function Properties.new(scope, selection, settings, api, rmd, access)
 		access.prepare(selection.Items:get(), function()
 			if not scope:IsDestroyed() then
 				self:_collect()
-				self._update()
+				self.Loading:set(false)
+				self:_rebuild()
 			end
 		end)
 	end)
@@ -52,7 +165,20 @@ function Properties.new(scope, selection, settings, api, rmd, access)
 
 	local watchers = scope:Child()
 	local refreshLater = Batch(scope, 0.2, collect)
+	local lastItems = selection.Items:get()
 	scope:Add(selection.Items:onChange(function(items)
+		-- Selecting the same instances again keeps the rows, as they're still for what's selected
+		local isNew = not isSameList(items, lastItems)
+		lastItems = items
+		if isNew then
+			self._generation += 1
+		end
+		if isNew and access.Poll then
+			-- The server's values take a while to arrive. Until then the old rows are gone, so they can't be changed.
+			self._descriptors = {}
+			self.Loading:set(#items > 0)
+			self.Rows:set({})
+		end
 		watchers:Clear()
 		for index = 1, math.min(#items, settings.Properties.MaxConflictCheck) do
 			access.observeAttributes(watchers, items[index], function(name)
@@ -66,7 +192,12 @@ function Properties.new(scope, selection, settings, api, rmd, access)
 		end
 		collect()
 	end))
-	scope:Add(self.Query:onChange(self._update))
+	scope:Add(self.Query:onChange(function(query)
+		if query == "" then
+			table.clear(self._searchCollapsed)
+		end
+		self._update()
+	end))
 	return self
 end
 
@@ -122,6 +253,7 @@ function Properties:_collect()
 					Path = {},
 					ReadOnly = tags.ReadOnly == true,
 					Objects = objects,
+					Generation = self._generation,
 				})
 			end
 		end
@@ -151,6 +283,7 @@ function Properties:_collect()
 					RootType = valueType,
 					Path = {},
 					Objects = items,
+					Generation = self._generation,
 				})
 			end
 		end
@@ -193,7 +326,26 @@ function Properties:_parts(parent)
 	return parent.Parts
 end
 
+--- The tags of the instances Properties compares, sorted, each once
+function Properties:_tags(items): { string }
+	local tags, seen = {}, {}
+	for index = 1, math.min(#items, self._settings.Properties.MaxConflictCheck) do
+		for _, tag in self._access.tags(items[index]) do
+			if not seen[tag] then
+				seen[tag] = true
+				table.insert(tags, tag)
+			end
+		end
+	end
+	table.sort(tags)
+	return tags
+end
+
 function Properties:_rebuild()
+	if self.Loading:get() then
+		self.Rows:set({}) -- The rows of the new selection aren't known yet
+		return
+	end
 	local rows = {}
 	local items = self._selection.Items:get()
 	local query = string.lower(self.Query:get())
@@ -201,7 +353,8 @@ function Properties:_rebuild()
 
 	local function heading(name)
 		local key = `Category {name}`
-		open = query ~= "" or self._expanded[key] ~= false
+		-- A search opens every category, unless one was closed during it
+		open = if query ~= "" then not self._searchCollapsed[key] else self._expanded[key] ~= false
 		category = name
 		table.insert(rows, { Kind = "Category", Key = key, Text = name, Expanded = open })
 	end
@@ -242,17 +395,15 @@ function Properties:_rebuild()
 		end
 	end
 
+	self._shownTags = {}
 	if #items > 0 then
-		local tags, seen = {}, {}
-		for index = 1, math.min(#items, self._settings.Properties.MaxConflictCheck) do
-			for _, tag in self._access.tags(items[index]) do
-				if not seen[tag] and matches(tag) then
-					seen[tag] = true
-					table.insert(tags, tag)
-				end
+		self._shownTags = self:_tags(items)
+		local tags = {}
+		for _, tag in self._shownTags do
+			if matches(tag) then
+				table.insert(tags, tag)
 			end
 		end
-		table.sort(tags)
 		if query == "" or #tags > 0 then
 			heading("Tags")
 			if open then
@@ -266,14 +417,21 @@ function Properties:_rebuild()
 		end
 
 		local shown = self._settings.Properties.ShowAttributes
-		if query == "" or shown then
+		local attributes = {}
+		if shown then
+			for _, descriptor in self._descriptors do
+				if descriptor.Category == "Attributes" and matches(descriptor.Text) then
+					table.insert(attributes, descriptor)
+				end
+			end
+		end
+		-- A search only lists the heading if an attribute matches, so "No properties found" can show
+		if query == "" or #attributes > 0 then
 			heading("Attributes")
 			rows[#rows].Expanded = shown and open
 			if shown and open then
-				for _, descriptor in self._descriptors do
-					if descriptor.Category == "Attributes" and matches(descriptor.Text) then
-						add(descriptor, 0)
-					end
+				for _, descriptor in attributes do
+					add(descriptor, 0)
 				end
 				if query == "" then
 					table.insert(rows, { Kind = "AddAttribute", Key = "AddAttribute", Text = "Add attribute" })
@@ -285,11 +443,39 @@ function Properties:_rebuild()
 	self.Rows:set(rows)
 end
 
+--- Rebuilds the rows if a script added or removed a tag of the selected instances since they were made.
+--- Nothing says when that happens, so the Properties app calls this every so often while it's shown.
+function Properties:CheckTags()
+	local items = self._selection.Items:get()
+	if self.Loading:get() or #items == 0 then
+		return
+	end
+	local tags, shown = self:_tags(items), self._shownTags
+	local changed = #tags ~= #shown
+	if not changed then
+		for index, tag in tags do
+			if tag ~= shown[index] then
+				changed = true
+				break
+			end
+		end
+	end
+	if changed then
+		self._update()
+	end
+end
+
+--- Opens or closes a category or an expandable row. During a search, a category closes until the search
+--- is cleared. The Attributes category also turns the ShowAttributes setting on or off.
 function Properties:Toggle(row)
 	if row.Key == "Category Attributes" then
 		self._settings.Properties.ShowAttributes = not row.Expanded
 		self._expanded[row.Key] = true
 		self.Refresh()
+		return
+	elseif row.Kind == "Category" and self.Query:get() ~= "" then
+		self._searchCollapsed[row.Key] = row.Expanded == true
+		self._update()
 		return
 	end
 	self._expanded[row.Key] = not row.Expanded
@@ -329,57 +515,124 @@ function Properties:Read(row): (any, boolean)
 	return first, false
 end
 
---- Calls the callback when the value of a row may have changed, until the scope is destroyed or cleared.
-function Properties:Observe(scope, row, callback)
+--[[
+	Calls the callback when the value of a row may have changed, until the scope is destroyed or cleared.
+	In the client view, values that physics changes fire nothing, so they're read again every
+	PHYSICS_INTERVAL, while isShown (if given) returns true.
+]]
+function Properties:Observe(scope, row, callback, isShown: (() -> boolean)?)
 	for index = 1, math.min(#row.Objects, self._settings.Properties.MaxConflictCheck) do
 		self._access.observe(scope, row.Objects[index], row.Name, row.Attribute ~= nil, callback)
 	end
+	if not self._access.Poll and not row.Attribute and PHYSICS_PROPERTIES[row.Name] then
+		local elapsed = 0
+		scope:Connect(RunService.Heartbeat, function(deltaTime: number)
+			elapsed += deltaTime
+			if elapsed >= PHYSICS_INTERVAL then
+				elapsed = 0
+				if not isShown or isShown() then
+					callback()
+				end
+			end
+		end)
+	end
 end
 
---- Writes to every selected instance, even if one fails
+--[[
+	Writes to every selected instance, even if one fails. Changes are made on this client first, then sent
+	to the server for all instances at once. Problem fires if any of them couldn't be changed, and when the
+	row is from a selection that has since changed, as its instances aren't the ones shown anymore.
+]]
 function Properties:Write(row, value)
+	if row.Generation ~= nil and row.Generation ~= self._generation then
+		self.Problem:Fire(row.Key, `Couldn't change {labelOf(row)}: the selection changed.`)
+		return
+	end
 	task.spawn(function()
-		-- One write at a time, editing part of a value needs the last one
+		-- One write at a time, editing part of a value needs the last one, and the server gets them in order
 		while self._writing do
 			task.wait()
 		end
 		self._writing = true
-		if self._access.Update and #row.Path > 0 then
-			pcall(self._access.Update, self._access, row.Objects)
+		local ok, problem = pcall(self._write, self, row, value)
+		self._writing = false
+		if not ok then
+			warn(`Dex couldn't change {row.Name}: {problem}`)
 		end
-		for _, object in row.Objects do
-			local ok, root = pcall(function()
-				if #row.Path == 0 then
-					return value
-				end
-				local current = self:_readRoot(row, object)
-				if current == nil and row.RootType.Name == "PhysicalProperties" then
-					current = PhysicalProperties.new(select(2, self._access.read(object, "Material")))
-				end
-				return PropertyTypes.withPath(row.RootType.Name, current, row.Path, value)
-			end)
-			if not ok then
-				warn(`Dex couldn't change {row.Name}: {root}`)
-				continue
+		if self._access.Poll then
+			self._access:Poll()
+		end
+	end)
+end
+
+--- Yields. Does the work of Write, then reports the instances that couldn't be changed.
+function Properties:_write(row, value)
+	local label = labelOf(row)
+	if self._access.Update and #row.Path > 0 then
+		pcall(self._access.Update, self._access, row.Objects)
+	end
+
+	local writes, failures = {}, {}
+	for _, object in row.Objects do
+		local ok, root = pcall(function()
+			if #row.Path == 0 then
+				return value
 			end
-			self._access.change(function()
+			local current = self:_readRoot(row, object)
+			if current == nil and row.RootType.Name == "PhysicalProperties" then
+				current = PhysicalProperties.new(select(2, self._access.read(object, "Material")))
+			end
+			return PropertyTypes.withPath(row.RootType.Name, current, row.Path, value)
+		end)
+		if not ok then
+			table.insert(failures, { Object = object, Reason = clean(root) })
+			continue
+		end
+		-- The server view's access doesn't call this, so applied stays nil there
+		local write = { Object = object, Root = root, Applied = nil, Problem = nil }
+		self._access.change(function()
+			local done, problem = pcall(function()
 				if row.Attribute then
 					object:SetAttribute(row.Name, root)
 				else
 					(object :: any)[row.Name] = root
 				end
 			end)
-			if root == nil then
-				Server.invoke("Clear", object, row.Name, row.Attribute ~= nil)
-			else
-				Server.invoke(if row.Attribute then "SetPropertyAttribute" else "SetProperty", object, row.Name, root)
-			end
+			write.Applied, write.Problem = done, if done then nil else clean(problem)
+		end)
+		table.insert(writes, write)
+	end
+
+	each(writes, function(write)
+		local object, root = write.Object, write.Root
+		local ok, result
+		if root == nil then
+			ok, result = Server.invoke("Clear", object, row.Name, row.Attribute ~= nil)
+		else
+			local action = if row.Attribute then "SetPropertyAttribute" else "SetProperty"
+			ok, result = Server.invoke(action, object, row.Name, root)
 		end
-		self._writing = false
-		if self._access.Poll then
-			self._access:Poll()
+		local reason = Properties.writeProblem(write.Applied, write.Problem, ok, result)
+		if reason then
+			table.insert(failures, { Object = object, Reason = reason })
+		elseif not ok and not isClientOnly(result) and not Server.isPortable() then
+			-- Made here, refused by the server: other players won't see it
+			warn(`Dex changed {label} of {object.Name} only on this client: {clean(result)}`)
 		end
 	end)
+
+	if #failures == 0 then
+		return
+	end
+	for _, failure in failures do
+		warn(`Dex couldn't change {label} of {failure.Object.Name}: {failure.Reason}`)
+	end
+	self.Problem:Fire(
+		row.Key,
+		if #failures == 1
+			then `Couldn't change {label}: {failures[1].Reason}`
+			else `Couldn't change {label} on {#failures} instances. The reasons are in the Console.`
+	)
 end
 
 --- Returns a new custom value for a row of type PhysicalProperties.
@@ -404,6 +657,10 @@ function Properties:AddAttribute(name: string, typeName: string, replaced)
 	self._settings.Properties.ShowAttributes = true
 	self._expanded["Category Attributes"] = true
 	task.spawn(function()
+		-- Values of a replaced attribute are read for every item, and the server view only polls some
+		if replaced and self._access.Update then
+			pcall(self._access.Update, self._access, items)
+		end
 		for _, object in items do
 			local initial = value
 			if replaced then
@@ -435,6 +692,10 @@ end
 function Properties:SetTag(tag: string, present: boolean)
 	local items = self._selection.Items:get()
 	task.spawn(function()
+		-- Tags are read for every item, and the server view only polls some
+		if self._access.Update then
+			pcall(self._access.Update, self._access, items)
+		end
 		for _, object in items do
 			if (table.find(self._access.tags(object), tag) ~= nil) ~= present then
 				self._access.change(function()

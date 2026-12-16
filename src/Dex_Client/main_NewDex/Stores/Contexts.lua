@@ -3,18 +3,31 @@
 local State = require(script.Parent.Parent.Core.State)
 
 local POLL_INTERVAL = 0.5
+-- While the server view isn't polled, a request this often keeps the server from dropping our session
+local KEEP_ALIVE_INTERVAL = 5
+-- After this long without the server view, the session is let go so the server can stop watching
+local KEEP_ALIVE_LIMIT = 600
 
 local Contexts = {}
 Contexts.__index = Contexts
 
---- options: Client, Server, Access, IsShown()
+--[[
+	options: Client, Server, Access, IsShown() and PropertiesShown(). IsShown says whether a window that shows
+	the trees is open; PropertiesShown, which is optional, whether Properties is open, as only it needs the
+	server's property values polled.
+]]
 function Contexts.new(scope, options)
 	local self = setmetatable({
 		Current = State.value("Client"),
 		Client = options.Client,
 		Server = options.Server,
+		_access = options.Access,
+		_isShown = options.IsShown,
+		_propertiesShown = options.PropertiesShown,
 		_started = false,
 		_switch = 0,
+		_hiddenSince = nil, -- When the server view stopped being polled
+		_lastRequest = -math.huge,
 	}, Contexts)
 
 	scope:Add(self.Server.Tree.Restarted:Connect(function()
@@ -29,33 +42,73 @@ function Contexts.new(scope, options)
 			task.wait(POLL_INTERVAL)
 			if scope:IsDestroyed() then
 				break
-			elseif self._started and self.Current:get() == "Server" and options.IsShown() then
-				local ok, problem = pcall(function()
-					self.Server.Tree:Poll()
-					options.Access:Poll()
-				end)
-				if not ok then
-					warn(`Dex couldn't update the server's view: {problem}`)
-				end
+			end
+			local ok, problem = pcall(self._tick, self, os.clock())
+			if not ok then
+				warn(`Dex couldn't update the server's view: {problem}`)
 			end
 		end
 	end)
 	return self
 end
 
+--- One step of the update loop: polls the server view while it's shown, otherwise keeps its session alive
+--- for a while, and tells the client tree whether it's shown. Yields while it waits for the server.
+function Contexts:_tick(now: number)
+	local shown = self._isShown()
+	local current = self.Current:get()
+	self.Client.Tree:SetShown(shown and current == "Client")
+	if not self._started then
+		return
+	end
+	local tree = self.Server.Tree
+	if current == "Server" and shown then
+		self._hiddenSince = nil
+		self._lastRequest = now
+		local ok, problem = pcall(function()
+			tree:Poll()
+			if not self._propertiesShown or self._propertiesShown() then
+				self._access:Poll()
+			end
+			tree:CheckRows() -- Properties may have brought new names or states
+		end)
+		if not ok then
+			warn(`Dex couldn't update the server's view: {problem}`)
+		end
+		return
+	end
+	self._hiddenSince = self._hiddenSince or now
+	if now - self._hiddenSince < KEEP_ALIVE_LIMIT and now - self._lastRequest >= KEEP_ALIVE_INTERVAL then
+		self._lastRequest = now
+		pcall(tree.KeepAlive, tree)
+	end
+end
+
 function Contexts:Get()
 	return (self :: any)[self.Current:get()]
 end
 
---- instance is always a client instance
+--- instance is always a client instance. While a property is picking an instance, the click picks it instead,
+--- if it's of the right class, or is rejected with pick.OnRejected, and the selection stays.
 function Contexts:Select(instance: Instance)
 	task.spawn(function()
 		local context = self:Get()
 		local item = if context == self.Server then self.Server.Tree:Locate(instance) else instance
-		if item then
-			context.Selection:Set({ item })
-			context.Tree:Reveal(item)
+		if not item then
+			return
 		end
+		local pick = context.Selection.Pick:get()
+		if pick then
+			if item:IsA(pick.Class) then
+				context.Selection.Pick:set(nil)
+				pick.OnPicked(item)
+			elseif pick.OnRejected then
+				pick.OnRejected(item)
+			end
+			return
+		end
+		context.Selection:Set({ item })
+		context.Tree:Reveal(item)
 	end)
 end
 

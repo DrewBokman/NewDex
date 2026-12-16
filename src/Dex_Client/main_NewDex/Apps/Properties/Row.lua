@@ -15,16 +15,42 @@ local State = require(script.Parent.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Parent.Theme)
 
 local INDENT = 14
+local FLASH_TIME = 1 -- Seconds a value stays red after a change to it failed
 local SWATCH_TYPES = { Color3 = true, BrickColor = true, ColorSequence = true }
 local EDITOR_TYPES = { NumberSequence = true, ColorSequence = true }
 
---- The On callbacks get the row and the button that was clicked
+--- The background of category headers. SurfaceRaised is too close to the window's Surface in Light.
+local function headerColor(mode: string): string
+	return if mode == "Light" then "Field" else "SurfaceRaised"
+end
+
+--- Whether a property row's value can be changed from it: typed, toggled, picked, chosen from a menu or
+--- an editor, or opened to change its parts
+local function isActionable(row): boolean
+	local valueType = row.Type
+	local name, category = valueType.Name, valueType.Category
+	if row.ReadOnly then
+		return false
+	end
+	return PropertyTypes.isTextEditable(valueType)
+		or name == "bool"
+		or name == "PhysicalProperties"
+		or category == "Enum"
+		or category == "Class"
+		or SWATCH_TYPES[name] == true
+		or EDITOR_TYPES[name] == true
+		or row.Expandable == true
+end
+
+--- The On callbacks get the row and the button that was clicked. context also has Notify(message), and
+--- IsShown(), which tells whether the Properties window can be seen.
 return function(scope, item, container, context)
 	local properties = context.Properties
 	local listening = scope:Child()
 	local shownKey = nil
 	local checked, checkDisabled = State.value(false), State.value(false)
 	local shownText = ""
+	local flashes = 0
 
 	New(scope, "Frame", {
 		BackgroundColor3 = Theme.color("BorderSubtle"),
@@ -33,8 +59,19 @@ return function(scope, item, container, context)
 		Size = UDim2.new(1, 0, 0, 1),
 		Parent = container,
 	})
-	local header = New(scope, "TextButton", { Size = UDim2.new(1, 0, 1, -1), Parent = container })
-	Interaction(scope, header, { Base = "SurfaceRaised" })
+	local headerBackground = New(scope, "Frame", {
+		BackgroundColor3 = State.computed(scope, { Theme.Mode }, function(mode)
+			return Theme.color(headerColor(mode)):get()
+		end),
+		BackgroundTransparency = State.computed(scope, { Theme.Mode }, function(mode)
+			return Theme.transparency(headerColor(mode))
+		end),
+		Size = UDim2.new(1, 0, 1, -1),
+		Parent = container,
+	})
+	-- Above its background, below the arrow and the name
+	local header = New(scope, "TextButton", { Size = UDim2.new(1, 0, 1, -1), ZIndex = 2, Parent = container })
+	Interaction(scope, header)
 	local action = New(scope, "TextButton", {
 		Font = Theme.Font,
 		Size = UDim2.new(1, 0, 1, -1),
@@ -50,10 +87,10 @@ return function(scope, item, container, context)
 		Text = "›",
 		TextColor3 = Theme.color("TextMuted"),
 		TextSize = Theme.Text.Title,
-		ZIndex = 2,
+		ZIndex = 3,
 		Parent = container,
 	})
-	local name = Label(scope, { ZIndex = 2, Parent = container })
+	local name = Label(scope, { ZIndex = 3, Parent = container })
 	local value = New(scope, "Frame", {
 		Position = UDim2.fromScale(0.5, 0),
 		Size = UDim2.new(0.5, 0, 1, -1),
@@ -72,12 +109,22 @@ return function(scope, item, container, context)
 		end,
 		Props = { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Parent = value },
 	})
-	local swatch = New(scope, "TextButton", {
+	-- Takes the clicks on the swatch, and shows a hover color around it
+	local swatchButton = New(scope, "TextButton", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 5, 0.5, 0),
+		Size = UDim2.fromOffset(22, 22),
+		Parent = value,
+	})
+	Corner(scope, swatchButton, "Small")
+	Interaction(scope, swatchButton)
+	local swatch = New(scope, "Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 0,
 		Position = UDim2.new(0, 8, 0.5, 0),
 		Size = UDim2.fromOffset(16, 16),
+		ZIndex = 2,
 		Parent = value,
 	})
 	Corner(scope, swatch, "Small", "Border")
@@ -89,14 +136,11 @@ return function(scope, item, container, context)
 		TextSize = Theme.Text.Body,
 		Parent = value,
 	})
-	local choice = New(scope, "TextButton", {
-		Font = Theme.Font,
-		TextColor3 = Theme.color("Text"),
-		TextSize = Theme.Text.Body,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = value,
-	})
+	-- Takes the clicks on values that open a menu, an editor or a pick, and shows a hover color behind them
+	local choice = New(scope, "TextButton", { Parent = value })
+	Corner(scope, choice, "Small")
+	Interaction(scope, choice)
+	local choiceText = Label(scope, { ZIndex = 2, Parent = value })
 	local more = New(scope, "TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
 		Font = Theme.FontBold,
@@ -161,6 +205,18 @@ return function(scope, item, container, context)
 		return pick ~= nil and pick.Row.Key == row.Key
 	end
 
+	-- Tints the value red for a moment, when a change to it couldn't be made
+	local function flash()
+		flashes += 1
+		local shown = flashes
+		Motion.set(value, { BackgroundColor3 = Theme.color("Danger"):get(), BackgroundTransparency = 0.8 }, "Flash")
+		task.delay(FLASH_TIME, function()
+			if flashes == shown and value.Parent then
+				Motion.to(value, Motion.Slow, { BackgroundTransparency = 1 }, nil, "Flash")
+			end
+		end)
+	end
+
 	local function updateValue()
 		local row = item:get()
 		if not row or row.Kind ~= "Property" then
@@ -189,14 +245,18 @@ return function(scope, item, container, context)
 		end
 
 		local text = PropertyTypes.format(row.Type, current, context.Settings.Properties.NumberRounding)
+		local textColor = if mixed or not isActionable(row) then "TextDisabled" else "Text"
 		if category == "Class" and isPicking(row) then
-			choice.Text = `Select a {typeName} in Explorer`
+			choiceText.Text = `Select {PropertyTypes.withArticle(typeName)} in Explorer`
 		elseif mixed then
-			choice.Text = "Mixed"
+			choiceText.Text = "Mixed"
+		elseif category == "Class" and current == nil then
+			choiceText.Text = "None" -- Empty, it wouldn't look like it can be clicked
+			textColor = if textColor == "Text" then "TextMuted" else textColor
 		else
-			choice.Text = text
+			choiceText.Text = text
 		end
-		choice.TextColor3 = Theme.color(if row.ReadOnly or mixed then "TextDisabled" else "Text"):get()
+		choiceText.TextColor3 = Theme.color(textColor):get()
 		if not field:IsFocused() then
 			shownText = text
 			field.Text = text
@@ -222,6 +282,7 @@ return function(scope, item, container, context)
 		local kind = row.Kind
 		local isProperty, isCategory = kind == "Property", kind == "Category"
 		local isAction = kind == "AddTag" or kind == "AddAttribute"
+		headerBackground.Visible = isCategory
 		header.Visible = isCategory
 		action.Visible = isAction
 		action.Text = if isAction then `+ {row.Text}` else ""
@@ -233,14 +294,17 @@ return function(scope, item, container, context)
 			Motion.to(arrow, Motion.Normal, { Rotation = rotation })
 		elseif shownKey ~= row.Key then
 			Motion.set(arrow, { Rotation = rotation }) -- The row was reused
+			flashes += 1
+			Motion.set(value, { BackgroundTransparency = 1 }, "Flash")
 		end
 		shownKey = row.Key
 
+		local actionable = isProperty and isActionable(row)
 		local left = (row.Depth or 0) * INDENT
 		arrow.Position = UDim2.new(0, left + 2, 0.5, 0)
 		name.Text = row.Text
 		name.Font = if isCategory then Theme.FontBold else Theme.Font
-		name.TextColor3 = Theme.color(if row.ReadOnly then "TextDisabled" else "Text"):get()
+		name.TextColor3 = Theme.color(if isProperty and not actionable then "TextDisabled" else "Text"):get()
 		name.Position = UDim2.fromOffset(left + 22, 0)
 		name.Size = if isCategory then UDim2.new(1, -22, 1, 0) else UDim2.new(0.5, -left - 26, 1, 0)
 		play.Visible = kind == "Sound"
@@ -262,10 +326,12 @@ return function(scope, item, container, context)
 		checkbox.Visible = isToggle
 		checkDisabled:set(not isEditable)
 		swatch.Visible = hasSwatch
+		swatchButton.Visible = hasSwatch and actionable
 		field.Visible = isText
 		field.TextEditable = isEditable
 		field.TextColor3 = Theme.color(if row.ReadOnly then "TextDisabled" else "Text"):get()
-		choice.Visible = isChoice
+		choice.Visible = isChoice and actionable
+		choiceText.Visible = isChoice
 
 		local moreText = ""
 		local hasMenu = isProperty and row.Attribute and #row.Path == 0
@@ -281,17 +347,27 @@ return function(scope, item, container, context)
 		more.Visible = moreText ~= ""
 
 		local valueLeft = if hasSwatch then 32 else 8
-		place(field, valueLeft, if moreText ~= "" then 28 else 8)
-		place(choice, valueLeft, if moreText ~= "" then 28 else 8)
+		local valueRight = if moreText ~= "" then 28 else 8
+		place(field, valueLeft, valueRight)
+		place(choiceText, valueLeft, valueRight)
+		-- A little wider than the text, and as tall as the other buttons
+		choice.Position = UDim2.fromOffset(valueLeft - 4, 3)
+		choice.Size = UDim2.new(1, -valueLeft - valueRight + 6, 1, -6)
 
 		if isProperty then
-			properties:Observe(listening, row, updateValue)
+			properties:Observe(listening, row, updateValue, context.IsShown)
 			updateValue()
 		end
 	end
 	scope:Add(item:onChange(update))
 	scope:Add(Theme.Mode:onChange(update))
 	scope:Add(context.Selection.Pick:onChange(updateValue))
+	scope:Add(properties.Problem:Connect(function(key)
+		local row = item:get()
+		if row and row.Key == key then
+			flash()
+		end
+	end))
 
 	scope:Connect(header.Activated, function()
 		properties:Toggle(item:get())
@@ -308,24 +384,35 @@ return function(scope, item, container, context)
 		end
 	end)
 	scope:Connect(field.Focused, function()
+		local row = item:get()
+		if row and row.Kind == "Property" then
+			local current, mixed = properties:Read(row)
+			if not mixed and current ~= nil then
+				-- In full while it's edited, so the parts that aren't changed keep their exact values
+				field.Text = PropertyTypes.format(row.Type, current)
+			end
+		end
 		shownText = field.Text
 		field.SelectionStart = 1
 		field.CursorPosition = #field.Text + 1
 	end)
 	scope:Connect(field.FocusLost, function()
 		local row = item:get()
-		-- Text is rounded, so only write it if it was edited
+		-- Only write the text if it was edited: as it was, it would undo changes made since it was focused
 		if row and row.Kind == "Property" and field.Text ~= shownText then
-			local parsed = PropertyTypes.parse(row.Type, field.Text)
-			if parsed ~= nil then
+			local ok, parsed = pcall(PropertyTypes.parse, row.Type, field.Text)
+			if ok and parsed ~= nil then
 				properties:Write(row, parsed)
+			else
+				flash()
+				context.Notify(PropertyTypes.hint(row.Type))
 			end
 		end
 		task.defer(updateValue)
 	end)
 	scope:Connect(choice.Activated, function()
 		local row = item:get()
-		if row.ReadOnly then
+		if not row or row.ReadOnly then
 			return
 		elseif row.Type.Category == "Enum" then
 			context.OnEnum(row, value)
@@ -333,11 +420,13 @@ return function(scope, item, container, context)
 			context.OnPick(row)
 		elseif SWATCH_TYPES[row.Type.Name] or EDITOR_TYPES[row.Type.Name] then
 			context.OnEditor(row, value)
+		elseif row.Expandable then
+			properties:Toggle(row) -- Its parts can be changed
 		end
 	end)
-	scope:Connect(swatch.Activated, function()
+	scope:Connect(swatchButton.Activated, function()
 		local row = item:get()
-		if not row.ReadOnly then
+		if row and not row.ReadOnly then
 			context.OnEditor(row, value)
 		end
 	end)

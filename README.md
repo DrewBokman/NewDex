@@ -121,9 +121,10 @@ for test in tests/*.spec.luau; do lune run "$test"; done
 
 `default.project.json` builds the model you install. `place.project.json` builds a test place
 with NewDex in ServerScriptService, which you can also serve with `rojo serve place.project.json`.
-The Lune tests check modules that run outside Roblox: permissions, the Remote Spy formatter and
-queue, code execution with Lumen, Dex's layers, list windowing and the script editor's lexer,
-linter and completion. They don't replace a play test in Studio.
+The Lune tests check modules that run outside Roblox, some of them on fake instances: permissions,
+the server's actions, sessions and server view, the Remote Spy formatter and queue, code execution
+with Lumen, Dex's layers, its stores and actions, windows, components and list windowing, and the
+script editor's lexer, linter and completion. They don't replace a play test in Studio.
 
 ## Credits and license
 

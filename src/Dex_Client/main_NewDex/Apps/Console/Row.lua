@@ -8,10 +8,11 @@ local ROLES = {
 	[Enum.MessageType.MessageWarning] = "Warning",
 	[Enum.MessageType.MessageError] = "Danger",
 }
-local TIME_WIDTH = 66
+local TIME_WIDTH = 66 -- When the context doesn't say
 
---- context: TextSize, Selected (State) and OnSelected(entry)
+--- context: TextSize, TimeWidth (of the time column), Selected (State of a set of lines) and OnSelected(entry)
 return function(scope, item, container, context)
+	local timeWidth = context.TimeWidth or TIME_WIDTH
 	local button = New(scope, "TextButton", {
 		BackgroundColor3 = Theme.color("Selected"),
 		Size = UDim2.fromScale(1, 1),
@@ -25,15 +26,15 @@ return function(scope, item, container, context)
 	local timeLabel = Label(scope, {
 		Font = Enum.Font.Code,
 		Position = UDim2.fromOffset(8, 0),
-		Size = UDim2.new(0, TIME_WIDTH, 1, 0),
+		Size = UDim2.new(0, timeWidth, 1, 0),
 		TextColor3 = Theme.color("TextDisabled"),
 		TextSize = context.TextSize,
 		Parent = button,
 	})
 	local text = Label(scope, {
 		Font = Enum.Font.Code,
-		Position = UDim2.fromOffset(8 + TIME_WIDTH, 0),
-		Size = UDim2.new(1, -TIME_WIDTH - 16, 1, 0),
+		Position = UDim2.fromOffset(8 + timeWidth, 0),
+		Size = UDim2.new(1, -timeWidth - 16, 1, 0),
 		TextSize = context.TextSize,
 		Parent = button,
 	})
@@ -42,8 +43,7 @@ return function(scope, item, container, context)
 		local entry = item:get()
 		if entry then
 			text.TextColor3 = Theme.color(ROLES[entry.Type] or "Text"):get()
-			local selected = context.Selected:get()
-			button.BackgroundTransparency = if selected == entry then 0 else 1
+			button.BackgroundTransparency = if context.Selected:get()[entry] then 0 else 1
 		end
 	end
 	scope:Add(item:onChange(function(entry)

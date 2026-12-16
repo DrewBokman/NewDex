@@ -52,14 +52,16 @@ function Logs.new(scope)
 		if scope:IsDestroyed() then
 			return
 		end
-		scope:Connect((event :: RemoteEvent).OnClientEvent, function(log)
-			if type(log) ~= "table" or type(log.message) ~= "string" then
-				return -- Not a log, such as the server closing Dex
+		scope:Connect((event :: RemoteEvent).OnClientEvent, function(message)
+			if not Server.isForThisCopy(message) then
+				return -- Meant for an older copy of Dex
 			end
-			if loaded then
-				self:_add("Server", log.message, log.messageType, log.timestamp)
-			else
-				table.insert(pending, log)
+			for _, log in Logs.read(message) do
+				if loaded then
+					self:_add("Server", log.message, log.messageType, log.timestamp)
+				else
+					table.insert(pending, log)
+				end
 			end
 		end)
 		local ok, history = Server.invoke("GetServerLogHistory")
@@ -80,6 +82,41 @@ function Logs.new(scope)
 	return self
 end
 
+--[[
+	The lines to show for a message on NewDex_LogEvent, as { message, messageType, timestamp }:
+	- one log, from servers that send them one at a time
+	- { Logs, Dropped }, a batch, where Dropped counts what the server left out
+	- { Notice }, something the server tells the player
+	Anything else, such as the server closing Dex, has none.
+]]
+function Logs.read(message: any): { any }
+	if type(message) ~= "table" then
+		return {}
+	end
+	local now = os.time()
+	local found = {}
+	for _, log in if type(message.Logs) == "table" then message.Logs else { message } do
+		if type(log) == "table" and type(log.message) == "string" then
+			table.insert(found, log)
+		end
+	end
+	local dropped = message.Dropped
+	if type(dropped) == "number" and dropped > 0 then
+		table.insert(found, {
+			message = if dropped == 1
+				then "Too much server output at once, so 1 message was left out."
+				else `Too much server output at once, so {dropped} messages were left out.`,
+			messageType = Enum.MessageType.MessageWarning,
+			timestamp = now,
+		})
+	end
+	if type(message.Notice) == "string" then
+		table.insert(found, { message = message.Notice, messageType = Enum.MessageType.MessageInfo, timestamp = now })
+	end
+	return found
+end
+
+--- Adds a message to a context's entries, one entry per line, up to LINE_LIMIT lines
 function Logs:_add(context, message, messageType, timestamp)
 	local entries = self._entries[context]
 	local time = os.date("%H:%M:%S", timestamp)
@@ -98,6 +135,14 @@ function Logs:_add(context, message, messageType, timestamp)
 	self._update()
 end
 
+--- Adds a message to a context's log now. For lines that don't come from LogService or the server, such as
+--- code that Dex runs. context is "Client" or "Server".
+function Logs:Add(context: string, message: string, messageType: Enum.MessageType)
+	assert(self._entries[context], "The log must be Client or Server.")
+	self:_add(context, tostring(message), messageType, os.time())
+end
+
+--- Removes every entry of a context
 function Logs:Clear(context: string)
 	self._entries[context] = {}
 	self._changed[context] = true

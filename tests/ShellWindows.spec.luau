@@ -1,0 +1,579 @@
+-- Run with `lune run tests/ShellWindows.spec.luau` from the repository root.
+-- Runs the real Workspace, Launcher, ContextSwitcher and LoadingScreen on fake instances, and checks
+-- docking, floating windows on small screens, bringing windows into view, the launcher's rows and
+-- the loading screen's failure message.
+local Helpers = require("./Helpers")
+local roblox = require("@lune/roblox")
+
+local Vector2, UDim2, UDim = roblox.Vector2, roblox.UDim2, roblox.UDim
+local ROOT = "src/Dex_Client/main_NewDex/"
+
+local State = Helpers.load(`{ROOT}Core/State.lua`)
+local Scope = Helpers.load(`{ROOT}Core/Scope.lua`)
+
+-- Enum.X.Y is the string "X.Y"
+local Enum = setmetatable({}, {
+	__index = function(_, kind)
+		return setmetatable({}, {
+			__index = function(_, item)
+				return `{kind}.{item}`
+			end,
+		})
+	end,
+})
+
+--- A signal with Connect and Fire. Its connections can be disconnected or destroyed by a Scope.
+local function signal()
+	local handlers = {}
+	local self = {}
+	function self:Connect(handler)
+		local connection = {}
+		handlers[connection] = handler
+		function connection.Disconnect()
+			handlers[connection] = nil
+		end
+		connection.Destroy = connection.Disconnect
+		return connection
+	end
+	function self:Fire(...)
+		for connection, handler in table.clone(handlers) do
+			if handlers[connection] then
+				handler(...)
+			end
+		end
+	end
+	return self
+end
+
+local EVENTS = { Activated = true, InputBegan = true, MouseEnter = true, MouseLeave = true }
+
+local made = {}
+--- A fake instance: properties are stored, events are signals, and setting a property fires its
+--- GetPropertyChangedSignal. AbsolutePosition and AbsoluteSize come from offsets, except where set.
+local function instance(className: string)
+	local values = { ClassName = className, Visible = true, ZIndex = 1 }
+	local signals = {}
+	local object = {}
+	local function changed(name)
+		signals[name] = signals[name] or signal()
+		return signals[name]
+	end
+	setmetatable(object, {
+		__index = function(_, key)
+			if values[key] ~= nil then
+				return values[key]
+			elseif key == "AbsolutePosition" then
+				local position = values.Position
+				return if position then Vector2.new(position.X.Offset, position.Y.Offset) else Vector2.new(0, 0)
+			elseif key == "AbsoluteSize" then
+				local size = values.Size
+				return if size then Vector2.new(size.X.Offset, size.Y.Offset) else Vector2.new(0, 0)
+			elseif EVENTS[key] then
+				return changed(`Event {key}`)
+			elseif key == "GetPropertyChangedSignal" then
+				return function(_, name)
+					return changed(name)
+				end
+			elseif key == "Destroy" then
+				return function()
+					values.Destroyed = true
+				end
+			end
+			return nil
+		end,
+		__newindex = function(_, key, value)
+			values[key] = value
+			if signals[key] then
+				signals[key]:Fire()
+			end
+		end,
+	})
+	table.insert(made, object)
+	return object
+end
+
+local modules = {}
+local tree = {
+	Components = {
+		Corner = "Corner",
+		Interaction = "Interaction",
+		Label = "Label",
+		SegmentedControl = "SegmentedControl",
+	},
+	Core = { Input = "Input", New = "New", State = "State" },
+	Theme = { Motion = "Motion" },
+	Shell = { Geometry = "Geometry" },
+}
+for _, folder in tree do
+	folder.Parent = tree
+end
+
+local function fakeRequire(target)
+	if target == tree.Theme then
+		return modules.Theme
+	end
+	return assert(modules[target], `nothing fakes {target}`)
+end
+
+local globals = {
+	Enum = Enum,
+	Instance = { new = instance },
+	UDim = UDim,
+	UDim2 = UDim2,
+	Vector2 = Vector2,
+	require = fakeRequire,
+}
+--- Loads a module of Dex with the fakes, as if it were at folder/name
+local function load(folder: string, name: string, extra: { [string]: any }?)
+	local environment = table.clone(globals)
+	environment.script = { Parent = tree[folder] }
+	for key, value in extra or {} do
+		environment[key] = value
+	end
+	return Helpers.load(`{ROOT}{folder}/{name}.lua`, environment)
+end
+
+modules.State = State
+modules.New = load("Core", "New")
+modules.Geometry = load("Shell", "Geometry")
+modules.Corner = function() end
+modules.Interaction = function() end
+modules.SegmentedControl = function() end
+modules.Label = function(scope, props)
+	return modules.New(scope, "TextLabel", props)
+end
+
+local drags = {}
+modules.Input = {
+	isPrimary = function(input)
+		return input.UserInputType == "MouseButton1"
+	end,
+	isWithin = function()
+		return false
+	end,
+	--- Keeps onMove and onEnd, so a test can move and release
+	drag = function(_, _, onMove, onEnd)
+		table.insert(drags, { Move = onMove, End = onEnd })
+	end,
+}
+
+-- Applies everything right away, like Motion does with animations off
+modules.Motion = {
+	Enabled = State.value(true),
+	Reduced = State.value(false),
+	Fast = {},
+	Normal = {},
+	Slow = {},
+	stop = function() end,
+	set = function(object, properties)
+		for property, value in properties do
+			object[property] = value
+		end
+	end,
+	to = function(object, _, properties, onDone)
+		for property, value in properties do
+			object[property] = value
+		end
+		if onDone then
+			onDone()
+		end
+	end,
+	popIn = function(scale)
+		scale.Scale = 1
+	end,
+}
+
+-- Colors are States of their own names
+local colors = {}
+modules.Theme = {
+	Mode = State.value("Dark"),
+	Font = "Font",
+	FontBold = "FontBold",
+	Text = { Small = 13, Body = 14, Title = 15, Display = 28 },
+	Radius = { Small = "Small", Medium = "Medium", Large = "Large", Full = "Full" },
+	color = function(name)
+		colors[name] = colors[name] or State.value(name)
+		return colors[name]
+	end,
+	glass = function() end,
+	nextMode = function()
+		return "Light"
+	end,
+}
+
+local function game(touch: boolean)
+	local services = {
+		UserInputService = { TouchEnabled = touch, InputBegan = signal() },
+		GuiService = {
+			GetGuiInset = function()
+				return Vector2.new(0, 0)
+			end,
+		},
+	}
+	return {
+		GetService = function(_, name)
+			return services[name]
+		end,
+	}
+end
+
+local click = { UserInputType = "MouseButton1" }
+
+--- The first fake made after index that matches
+local function find(check, after: number?)
+	for index = (after or 0) + 1, #made do
+		if check(made[index]) then
+			return made[index]
+		end
+	end
+	return nil
+end
+
+local function isInside(object, ancestor)
+	local current = object.Parent
+	while current do
+		if current == ancestor then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+--- A Workspace on a gui of that size, and a function to add windows to it
+local function newWorkspace(screen, touch: boolean?)
+	local Workspace = load("Shell", "Workspace", { game = game(touch == true) })
+	local scope = Scope.new()
+	local gui = instance("ScreenGui")
+	gui.AbsoluteSize = screen
+	local workspace = Workspace.new(scope, gui)
+	local function add(title: string, size, dock: string?)
+		return workspace:AddWindow({ Title = title, Size = size, Dock = dock, Build = function() end })
+	end
+	return workspace, gui, add
+end
+
+--- The title bar's button with that text, or the resizer if text is nil
+local function button(window, text: string?)
+	return find(function(object)
+		if object.ClassName ~= "TextButton" or not isInside(object, window.Frame) then
+			return false
+		end
+		return if text then object.Text == text else object.ZIndex == 5
+	end)
+end
+
+local function frameBox(window)
+	local position, size = window.Frame.Position, window.Frame.Size
+	return position.X.Offset, position.Y.Offset, size.X.Offset, size.Y.Offset
+end
+
+-- The dock button shows a side that was collapsed, instead of docking the window out of sight
+do
+	local workspace, _, add = newWorkspace(Vector2.new(1280, 720))
+	local explorer = add("Explorer", nil, "Right")
+	local console = add("Console", Vector2.new(720, 420))
+	explorer.Open:set(true)
+	workspace._sides.Right.Tab.Activated:Fire()
+	assert(workspace._sides.Right.Hidden:get(), "the tab collapses the side")
+	console.Open:set(true)
+	assert(console.Docked:get() == nil, "the console opens floating")
+	button(console, "»").Activated:Fire()
+	assert(console.Docked:get() == "Right", "the dock button docks it")
+	assert(not workspace._sides.Right.Hidden:get(), "docking shows the side it went to")
+	assert(console.Frame.Visible and explorer.Frame.Visible, "the docked windows can be seen")
+end
+
+-- Floating windows fit small screens, and their resizer can't make them larger than the screen
+do
+	local phone = Vector2.new(844, 330)
+	local _, _, add = newWorkspace(phone)
+	local editor = add("Script Editor", Vector2.new(820, 520))
+	editor.Open:set(true)
+	local x, y, width, height = frameBox(editor)
+	assert(x >= 0 and y >= 0 and x + width <= phone.X and y + height <= phone.Y, "the editor opens on the screen")
+	assert(editor.FloatSize == Vector2.new(820, 520), "the size it wants is kept for larger screens")
+
+	button(editor).InputBegan:Fire(click)
+	drags[#drags].Move(nil, Vector2.new(600, 600))
+	assert(editor.FloatSize.X <= phone.X and editor.FloatSize.Y <= phone.Y, "the resizer stops at the screen size")
+	_, _, width, height = frameBox(editor)
+	assert(width <= phone.X and height <= phone.Y, "the resized window fits the screen")
+end
+
+-- A floating window comes back when the screen gets smaller
+do
+	local workspace, gui, add = newWorkspace(Vector2.new(1920, 1080))
+	local console = add("Console", Vector2.new(720, 420))
+	console.Open:set(true)
+	local title = find(function(object)
+		return object.ClassName == "TextButton" and object.Parent == console.Frame and object.Size.Y.Offset == 30
+	end)
+	title.InputBegan:Fire(click)
+	local drag = drags[#drags]
+	drag.Move(Vector2.new(1700, 400), Vector2.new(1100, 0))
+	drag.End(Vector2.new(1700, 400))
+	assert(console.Docked:get() == nil and console.Frame.Position.X.Offset == 1700, "the console was dragged right")
+
+	gui.AbsoluteSize = Vector2.new(1000, 600)
+	local x, y, width, height = frameBox(console)
+	assert(x <= 1000 - 60 and y <= 600 - 30, `the console is back on the screen ({x}, {y})`)
+	assert(width <= 1000 and height <= 600, "and fits it")
+	assert(not console.IsShown(), "it's only partly in view")
+	console.Show()
+	x, y, width, height = frameBox(console)
+	assert(x >= 0 and y >= 0 and x + width <= 1000 and y + height <= 600, "Show brings all of it into view")
+	assert(console.IsShown(), "and then it's shown")
+	assert(workspace._sides.Right.Hidden:get() == false, "nothing else changes")
+end
+
+-- Show brings a window into view: it shows a collapsed side, or puts a covered window in front
+do
+	local workspace, _, add = newWorkspace(Vector2.new(1920, 1080))
+	local explorer = add("Explorer", nil, "Right")
+	local console = add("Console", Vector2.new(720, 420))
+	local editor = add("Script Editor", Vector2.new(820, 520))
+	explorer.Open:set(true)
+	workspace._sides.Right.Tab.Activated:Fire()
+	assert(explorer.Open:get() and not explorer.IsShown(), "a window on a collapsed side isn't shown")
+	explorer.Show()
+	assert(not workspace._sides.Right.Hidden:get() and explorer.IsShown(), "Show opens the collapsed side")
+
+	console.Open:set(true)
+	editor.Open:set(true)
+	assert(not console.IsShown() and editor.IsShown(), "the editor covers the console")
+	console.Show()
+	assert(console.Frame.ZIndex > editor.Frame.ZIndex and console.IsShown(), "Show puts the console in front")
+
+	local model = add("Model Viewer", Vector2.new(380, 300))
+	model.Show()
+	assert(model.Open:get() and model.IsShown(), "Show opens a closed window")
+
+	-- Only windows in front that cover it count: closing the one in front, or one elsewhere, shows it
+	console.Show()
+	editor.Show()
+	assert(not console.IsShown(), "the editor covers the console again")
+	editor.Open:set(false)
+	assert(console.IsShown(), "with the editor closed, the console can be seen")
+	local about = add("About", Vector2.new(340, 360))
+	about.Open:set(true)
+	workspace:_fit(about, Vector2.new(0, 0))
+	assert(about.IsShown() and console.IsShown(), "a window in front that doesn't cover the console doesn't hide it")
+end
+
+-- A docked window that's closed and opened again goes back to its place
+do
+	local workspace, _, add = newWorkspace(Vector2.new(1280, 720))
+	local explorer = add("Explorer", nil, "Right")
+	local properties = add("Properties", nil, "Right")
+	explorer.Open:set(true)
+	properties.Open:set(true)
+	local windows = workspace._sides.Right.Windows
+	assert(windows[1] == explorer and windows[2] == properties, "Explorer starts above Properties")
+	explorer.Open:set(false)
+	explorer.Open:set(true)
+	assert(windows[1] == explorer and windows[2] == properties, "Explorer goes back above Properties")
+	assert(explorer.Frame.Position.Y.Offset == 0, "and is laid out at the top")
+end
+
+-- Two docked sides on a narrow screen leave some of the game between them, or only one is shown
+do
+	local function dockLeft(window)
+		local title = find(function(object)
+			return object.ClassName == "TextButton" and object.Parent == window.Frame and object.Size.Y.Offset == 30
+		end)
+		title.InputBegan:Fire(click)
+		local drag = drags[#drags]
+		drag.Move(Vector2.new(10, 200), Vector2.new(-400, 0))
+		drag.End(Vector2.new(10, 200))
+		assert(window.Docked:get() == "Left", "dragged to the left edge, it docks there")
+	end
+
+	local workspace, _, add = newWorkspace(Vector2.new(700, 600))
+	local explorer = add("Explorer", nil, "Right")
+	local model = add("Model Viewer", Vector2.new(380, 300))
+	explorer.Open:set(true)
+	model.Open:set(true)
+	dockLeft(model)
+	local leftX, _, leftWidth = frameBox(model)
+	local rightX = frameBox(explorer)
+	assert(leftX == 0 and leftX + leftWidth + 120 <= rightX, `the sides cover the game ({leftWidth}, {rightX})`)
+	assert(not workspace._sides.Right.Hidden:get(), "both sides are shown")
+
+	local narrow, narrowGui, addNarrow = newWorkspace(Vector2.new(500, 600))
+	local narrowExplorer = addNarrow("Explorer", nil, "Right")
+	local narrowModel = addNarrow("Model Viewer", Vector2.new(380, 300))
+	narrowExplorer.Open:set(true)
+	narrowModel.Open:set(true)
+	dockLeft(narrowModel)
+	assert(narrow._sides.Right.Hidden:get() and not narrow._sides.Left.Hidden:get(), "too narrow: the other side hides")
+	narrow._sides.Right.Tab.Activated:Fire()
+	assert(not narrow._sides.Right.Hidden:get() and narrow._sides.Left.Hidden:get(), "its tab swaps them")
+
+	-- A side hidden only to make room comes back once there's room again
+	narrowExplorer.Open:set(false)
+	assert(not narrow._sides.Left.Hidden:get(), "with the right side empty, the left side comes back")
+	narrowExplorer.Open:set(true)
+	assert(narrow._sides.Left.Hidden:get(), "docking on the right hides the left side again")
+	narrowGui.AbsoluteSize = Vector2.new(1280, 600)
+	assert(not narrow._sides.Left.Hidden:get(), "on a wider screen it comes back")
+	assert(not narrow._sides.Right.Hidden:get(), "and both sides show")
+	narrow._sides.Left.Tab.Activated:Fire()
+	narrowGui.AbsoluteSize = Vector2.new(1300, 600)
+	assert(narrow._sides.Left.Hidden:get(), "a side hidden with its tab stays hidden")
+end
+
+-- Touch screens get larger grips and buttons, and grips sit outside the side
+do
+	local workspace, _, add = newWorkspace(Vector2.new(1280, 720), true)
+	local explorer = add("Explorer", nil, "Right")
+	local properties = add("Properties", nil, "Right")
+	explorer.Open:set(true)
+	properties.Open:set(true)
+	local side = workspace._sides.Right
+	local edge, split = side.Edge, side.Splits[1]
+	assert(edge.Size.X.Offset >= 20 and split.Size.Y.Offset >= 20, "grips are large enough for a finger")
+	local sideX = explorer.Frame.Position.X.Offset
+	assert(edge.Position.X.Offset + edge.Size.X.Offset <= sideX, "the edge grip doesn't cover the windows")
+	local highlight = find(function(object)
+		return object.Parent == edge
+	end)
+	assert(highlight.BackgroundTransparency < 1, "on touch, grips show without hovering")
+	assert(button(explorer, "×").Size.X.Offset >= 28, "the close button is large enough for a finger")
+	assert(button(explorer).Size.X.Offset >= 28, "the resizer is large enough for a finger")
+
+	edge.InputBegan:Fire(click)
+	assert(highlight.BackgroundTransparency <= 0.3, "a grip shows clearly while it's dragged")
+	drags[#drags].End(Vector2.new(0, 0))
+	assert(highlight.BackgroundTransparency > 0.3, "and goes back after")
+end
+
+-- The launcher
+local Launcher = load("Shell", "Launcher", { game = game(false) })
+
+--- A fake app that records what the launcher asked of it
+local function app(name: string, open: boolean, shown: boolean)
+	local entry = { Name = name, Open = State.value(open), Calls = {} }
+	function entry.SetOpen(value)
+		table.insert(entry.Calls, if value then "open" else "close")
+	end
+	function entry.Show()
+		table.insert(entry.Calls, "show")
+	end
+	function entry.IsShown()
+		return shown
+	end
+	return entry
+end
+
+local function row(text: string)
+	local label = find(function(object)
+		return object.ClassName == "TextLabel" and object.Text == text
+	end)
+	return assert(label, `no row {text}`).Parent
+end
+
+do
+	local apps = {
+		app("Closed", false, false),
+		app("Visible", true, true),
+		app("Covered", true, false),
+	}
+	for index = 1, 5 do
+		table.insert(apps, app(`App {index}`, false, false))
+	end
+	local scope = Scope.new()
+	local gui = instance("ScreenGui")
+	gui.AbsoluteSize = Vector2.new(800, 360)
+	local unloaded = 0
+	local first = #made
+	Launcher(scope, gui, {
+		Apps = apps,
+		OnUnload = function()
+			unloaded += 1
+		end,
+	})
+	local panel = find(function(object)
+		return object.ClassName == "Frame" and object.Parent == gui
+	end, first)
+	local height = panel.Size.Y.Offset
+	assert(height > 0 and 42 + height <= 360, `the launcher fits a short screen ({height})`)
+	local unload = row("Unload Dex")
+	assert(unload.Parent.ClassName == "Frame", "the settings rows don't scroll away")
+	assert(row("Covered").Parent.ClassName == "ScrollingFrame", "the apps scroll")
+	gui.AbsoluteSize = Vector2.new(800, 1000)
+	assert(panel.Size.Y.Offset == 8 * 32 + 9 + 3 * 32 + 12, "on a tall screen everything shows")
+
+	for _, entry in apps do
+		row(entry.Name).Activated:Fire()
+	end
+	assert(apps[1].Calls[1] == "open", "a closed app opens")
+	assert(apps[2].Calls[1] == "close", "an app that can be seen closes")
+	assert(apps[3].Calls[1] == "show", "an app that's open but can't be seen is brought into view")
+
+	find(function(object)
+		return object.ClassName == "TextButton" and object.Text == "Dex"
+	end, first).Activated:Fire()
+	assert(panel.Visible, "the button opens the panel")
+	unload.Activated:Fire()
+	assert(unloaded == 1 and not panel.Visible, "Unload Dex closes the panel and asks to unload")
+
+	local animations = row("Animations")
+	local detail = find(function(object)
+		return object.Parent == animations and object.TextXAlignment == "TextXAlignment.Right"
+	end)
+	assert(detail.Text == "On", "animations are on")
+	modules.Motion.Reduced:set(true)
+	assert(detail.Text == "Off (Reduce Motion)", "Roblox's Reduce Motion setting shows as off")
+	animations.Activated:Fire()
+	assert(modules.Motion.Enabled:get(), "and Dex's own setting can't be switched while it's on")
+	modules.Motion.Reduced:set(false)
+	modules.Motion.Enabled:set(false)
+	assert(detail.Text == "Off", "turned off in Dex")
+	modules.Motion.Enabled:set(true)
+end
+
+-- Without a switcher, the Server badge has its own strip below the view instead of covering rows
+do
+	local ContextSwitcher = load("Shell", "ContextSwitcher")
+	local scope = Scope.new()
+	local content = instance("Frame")
+	local context = State.value("Client")
+	local views = {}
+	ContextSwitcher(scope, content, {
+		Context = context,
+		Build = function(_, view, name)
+			views[name] = view
+		end,
+	})
+	assert(views.Client.Size == UDim2.fromScale(1, 1), "the client view fills the window")
+	context:set("Server")
+	local badge = find(function(object)
+		return object.ClassName == "TextLabel" and object.Text == "Server"
+	end)
+	assert(badge and not isInside(badge, views.Server), "the badge isn't drawn over the view")
+	assert(views.Server.Size.Y.Offset <= -badge.Parent.Size.Y.Offset, "the view ends above the badge")
+end
+
+-- The loading screen says when Dex couldn't start
+do
+	local LoadingScreen = load("Shell", "LoadingScreen")
+	local scope = Scope.new()
+	local first = #made
+	local setProgress, _, fail = LoadingScreen(scope, instance("Folder"), "NewDex")
+	setProgress("Reading classes", 0.2)
+	local status = find(function(object)
+		return object.ClassName == "TextLabel" and object.Text == "Reading classes"
+	end, first)
+	assert(status.TextColor3 == "Text", "the status starts in the text color")
+	fail("Dex couldn't start.")
+	assert(status.Text == "Dex couldn't start." and status.TextColor3 == "Danger", "the failure shows in Danger")
+	modules.Theme.Mode:set("Light")
+	assert(status.TextColor3 == "Danger", "and stays Danger when the theme changes")
+	local track = find(function(object)
+		return object.ClassName == "Frame" and object.Size == UDim2.new(1, -40, 0, 4)
+	end, first)
+	assert(track and not track.Visible, "the progress bar is hidden")
+end
+
+print("ShellWindows: ok")

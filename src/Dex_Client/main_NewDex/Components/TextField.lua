@@ -4,10 +4,20 @@ local New = require(script.Parent.Parent.Core.New)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
---- options: Placeholder, Text (State), Clearable, OnSubmit(text, enterPressed), Props. Returns the frame and TextBox
+--[[
+	options: Placeholder, Text (State), Clearable, Editable, OnSubmit(text, enterPressed), Props.
+	Editable is a boolean or a State, true if left out: text that can't be edited is muted.
+	Returns the frame and TextBox.
+]]
 return function(scope, options)
 	local text = options.Text or State.value("")
 	local focused = State.value(false)
+	local editable = if options.Editable == nil then true else options.Editable
+	local textColor = if State.is(editable)
+		then State.computed(scope, { editable, Theme.Mode }, function(isEditable)
+			return Theme.color(if isEditable then "Text" else "TextMuted"):get()
+		end)
+		else Theme.color(if editable then "Text" else "TextMuted")
 
 	local container = New(scope, "Frame", { BackgroundTransparency = 0, BackgroundColor3 = Theme.color("Field") })
 	for property, value in options.Props or {} do
@@ -33,7 +43,8 @@ return function(scope, options)
 		Position = UDim2.fromOffset(8, 0),
 		Size = UDim2.new(1, options.Clearable and -32 or -16, 1, 0),
 		Text = text:get(),
-		TextColor3 = Theme.color("Text"),
+		TextColor3 = textColor,
+		TextEditable = editable,
 		TextSize = Theme.Text.Body,
 		ClipsDescendants = true,
 		Parent = container,

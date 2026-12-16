@@ -28,9 +28,12 @@ Each run gets its own globals: assigning a global doesn't change NewDex or other
 ## Safety
 
 - The server checks the `CodeExecution` rank on every run, syntax check and script save.
-- Before your first run, Dex asks you to confirm. The code is shown in the prompt.
-- With `LogToOutput` on, the server prints the player's name, user id and code for every run.
-  Everyone with Dex can read the server output, so don't run code containing secrets.
+- Before your first run, Dex asks you to confirm. The prompt shows the code line by line as it
+  will run, with invisible and control characters written as escapes, and says how many lines it
+  has.
+- With `LogToOutput` on, the server prints the player's name, user id, where the code ran and how
+  long it is for every run. The code itself is only printed with `LogSource` on: everyone with Dex
+  can read the server output, including ranks that can't run code.
 - Code is limited to 100,000 characters. Syntax checks are limited to 30,000 characters, once
   every 0.2 seconds per player.
 
@@ -39,9 +42,16 @@ Each run gets its own globals: assigning a global doesn't change NewDex or other
 - Highlighting, a linter for unknown and deprecated globals, unused locals and unbalanced
   blocks, and autocomplete for globals, instance members and enums.
 - Syntax errors from the compiler show as you type.
-- The command bar keeps a history of 50 commands, browsed with Up and Down.
+- The Script Editor has undo and redo (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z). Tab and Shift+Tab
+  indent and outdent the selected lines.
+- The command bar shows whether code runs on the client or the server. Pasting several lines into
+  it opens them in the Script Editor.
+- The command bar keeps a history of 50 commands, browsed with Up and Down. What you were typing
+  is kept while you browse.
+- What you run, and why a run failed, are written to the Console log of where the code ran.
 - Saved scripts: up to 100 scripts of 100,000 characters each, 1,000,000 characters in all. They
-  are kept on the server until you leave and aren't saved between sessions.
+  are kept on the server until you leave and aren't saved between sessions. Unsaved code in the
+  Script Editor is carried over when Dex is given again, and **Unload Dex** warns about it.
 
 ## Why Lumen
 
