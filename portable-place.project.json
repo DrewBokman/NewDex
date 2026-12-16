@@ -2,6 +2,35 @@
 	"name": "NewDex Portable Test Place",
 	"tree": {
 		"$className": "DataModel",
+		"Workspace": {
+			"$properties": {
+				"FilteringEnabled": true
+			},
+			"Baseplate": {
+				"$className": "Part",
+				"$properties": {
+					"Anchored": true,
+					"Locked": true,
+					"Size": [2048, 16, 2048],
+					"CFrame": { "CFrame": { "position": [0, -8, 0], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } },
+					"Color": {
+						"Color3": [0.388, 0.373, 0.384]
+					},
+					"TopSurface": "Smooth",
+					"BottomSurface": "Smooth"
+				}
+			},
+			"SpawnLocation": {
+				"$className": "SpawnLocation",
+				"$properties": {
+					"Anchored": true,
+					"Size": [12, 1, 12],
+					"CFrame": { "CFrame": { "position": [0, 0.5, 0], "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } },
+					"TopSurface": "Smooth",
+					"BottomSurface": "Smooth"
+				}
+			}
+		},
 		"StarterGui": {
 			"Dex_Client": {
 				"$path": "src/Dex_Client",
