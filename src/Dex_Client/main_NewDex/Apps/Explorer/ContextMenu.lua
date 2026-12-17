@@ -50,9 +50,11 @@ end
 
 -- Whether one of the instances is a part or model on this client, which can be teleported to. Workspace
 -- and Terrain have no top to stand on.
-local function canTeleport(instances): boolean
+local function canTeleport(instances, actions): boolean
+	-- With Server Authority the server teleports, so parts it alone has work too
+	local onServer = type(actions.teleportsOnServer) == "function" and actions.teleportsOnServer()
 	for _, item in instances do
-		local instance = toLocal(item)
+		local instance = if onServer then item else toLocal(item)
 		local canStandOn = instance
 			and instance:IsA("PVInstance")
 			and not instance:IsA("WorldRoot")
@@ -134,32 +136,157 @@ local function call(scope, context, target, text: string)
 	end
 end
 
---- Opens the list of classes which can be created within the selection.
-function ContextMenu.openInsert(scope, context, position: Vector2)
-	local groups = { {}, {} }
+-- The Insert Object list's groups, in order. A class goes in the first whose bases include it or one of
+-- its superclasses.
+local INSERT_GROUPS = {
+	{ "Scripts", { "LuaSourceContainer" } },
+	{ "Parts and Models", { "BasePart", "Model", "PVInstance" } },
+	{ "GUI", { "GuiBase", "UIBase", "UIComponent" } },
+	{
+		"Constraints and Attachments",
+		{ "Constraint", "Attachment", "JointInstance", "WeldConstraint", "NoCollisionConstraint" },
+	},
+	{
+		"Lights and Effects",
+		{
+			"Light",
+			"ParticleEmitter",
+			"Beam",
+			"Trail",
+			"PostEffect",
+			"Fire",
+			"Smoke",
+			"Sparkles",
+			"Explosion",
+			"Highlight",
+			"Atmosphere",
+			"Sky",
+			"Clouds",
+		},
+	},
+	{ "Sound", { "Sound", "SoundEffect", "SoundGroup" } },
+	{
+		"Events",
+		{ "RemoteEvent", "UnreliableRemoteEvent", "RemoteFunction", "BindableEvent", "BindableFunction" },
+	},
+	{ "Values", { "ValueBase" } },
+	{ "Animation", { "Animation", "AnimationController", "Animator", "KeyframeSequence", "Keyframe", "Pose" } },
+	{ "Humanoids", { "Humanoid", "HumanoidDescription", "Accessory", "Clothing", "CharacterAppearance" } },
+	{ "Meshes and Decals", { "DataModelMesh", "FaceInstance", "SurfaceAppearance", "MaterialVariant" } },
+}
+local FREQUENT_COUNT = 10
+-- Shown first until enough things have been inserted
+local COMMON = {
+	"Part",
+	"Model",
+	"Folder",
+	"Script",
+	"LocalScript",
+	"ModuleScript",
+	"ScreenGui",
+	"Frame",
+	"TextLabel",
+	"UICorner",
+}
+local inserted = {} -- How many times each class was inserted this session
+local insertOrder = {} -- When each class was last inserted, to break ties
+
+local function groupOf(class): string
+	local names = {}
+	local current = class
+	while current do
+		names[current.Name] = true
+		current = current.Superclass
+	end
+	for _, group in INSERT_GROUPS do
+		for _, base in group[2] do
+			if names[base] then
+				return group[1]
+			end
+		end
+	end
+	return "Other"
+end
+
+--- The classes most inserted this session, then the common ones, up to FREQUENT_COUNT
+local function frequent(creatable): { string }
+	local used = {}
+	for name in inserted do
+		if creatable[name] then
+			table.insert(used, name)
+		end
+	end
+	table.sort(used, function(a, b)
+		if inserted[a] ~= inserted[b] then
+			return inserted[a] > inserted[b]
+		end
+		return insertOrder[a] > insertOrder[b]
+	end)
+	local result = {}
+	for _, name in used do
+		if #result < FREQUENT_COUNT then
+			table.insert(result, name)
+		end
+	end
+	for _, name in COMMON do
+		if #result < FREQUENT_COUNT and creatable[name] and not table.find(result, name) then
+			table.insert(result, name)
+		end
+	end
+	return result
+end
+
+--- Opens the list of classes which can be created within parents, or the selection: the frequently used
+--- first, then the rest by kind, then the deprecated.
+function ContextMenu.openInsert(scope, context, position: Vector2, parents: { Instance }?)
+	parents = parents or context.Selection.Items:get()
+	local creatable = {}
+	local grouped = {}
+	local deprecated = {}
 	for name, class in context.API.Classes do
 		if not class.Tags.NotCreatable and not class.Tags.Service then
-			table.insert(groups[if class.Tags.Deprecated then 2 else 1], name)
+			creatable[name] = true
+			if class.Tags.Deprecated then
+				table.insert(deprecated, name)
+			else
+				local group = groupOf(class)
+				grouped[group] = grouped[group] or {}
+				table.insert(grouped[group], name)
+			end
 		end
 	end
 
-	local parents = context.Selection.Items:get()
 	local items = {}
-	for index, names in groups do
-		table.sort(names)
-		if index == 2 and #names > 0 then
-			table.insert(items, { Divider = true, Text = "Deprecated" })
+	local function item(name: string)
+		table.insert(items, {
+			Text = name,
+			Class = name,
+			OnActivated = function()
+				inserted[name] = (inserted[name] or 0) + 1
+				insertOrder[name] = os.clock()
+				task.spawn(context.Actions.Insert, context.Actions, name, parents)
+			end,
+		})
+	end
+	local function section(title: string, names: { string }, sorted: boolean?)
+		if #names == 0 then
+			return
 		end
+		if not sorted then
+			table.sort(names)
+		end
+		table.insert(items, { Divider = true, Text = title })
 		for _, name in names do
-			table.insert(items, {
-				Text = name,
-				Class = name,
-				OnActivated = function()
-					task.spawn(context.Actions.Insert, context.Actions, name, parents)
-				end,
-			})
+			item(name)
 		end
 	end
+	local top = frequent(creatable)
+	section("Frequently Used", top, true)
+	for _, group in INSERT_GROUPS do
+		section(group[1], grouped[group[1]] or {})
+	end
+	section("Other", grouped.Other or {})
+	section("Deprecated", deprecated)
 	Menu.open(scope, context.Overlay, { Items = items, MaxHeight = 420, Position = position, Searchable = true })
 end
 
@@ -270,7 +397,7 @@ function ContextMenu.open(scope, context, position: Vector2, clicked, before)
 		})
 	end)
 	if isAny(selected, "PVInstance") then
-		add("Teleport To", "TeleportTo", "TeleportTo", nil, not canTeleport(selected))
+		add("Teleport To", "TeleportTo", "TeleportTo", nil, not canTeleport(selected, actions))
 	end
 	local viewable = toLocal(target)
 	if viewable and viewable:IsA("PVInstance") and not viewable:IsA("WorldRoot") and not viewable:IsA("Terrain") then

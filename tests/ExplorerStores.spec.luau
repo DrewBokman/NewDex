@@ -273,6 +273,36 @@ local function rowNames(tree): string
 	return table.concat(names, ",")
 end
 
+-- Services Studio's Explorer doesn't show are folded under a row at the bottom, opened by tree:SetHiddenShown
+do
+	local require = loader({})
+	local InstanceTree = require("Stores/InstanceTree")
+	local scope = Scope.new()
+	local shownService = newInstance("Workspace", "Workspace", game)
+	local hiddenService = newInstance("CoreGui", "CoreGui", game)
+	local filtered = newInstance("FilteredSelection", "", game) -- Internal: its class isn't in the API
+	local foldRmd = {
+		Classes = {
+			Workspace = { Name = "Workspace", ExplorerOrder = 1 },
+			CoreGui = { Name = "CoreGui", ExplorerOrder = 9999, HiddenService = true },
+		},
+	}
+	local tree = InstanceTree.new(scope, settings, foldRmd)
+	task.wait(0.15)
+	local rows = tree.Rows:get()
+	assert(#rows == 2 and rows[1].Instance == shownService, "the shown service, then the fold")
+	assert(rows[2].Fold and rows[2].Count == 2 and not rows[2].Expanded, "folded at first, FilteredSelection too")
+	tree:SetHiddenShown(true)
+	task.wait(0.15)
+	rows = tree.Rows:get()
+	assert(rows[2].Expanded and rows[3] and rows[3].Instance == hiddenService, "its caret shows them under it")
+	assert(InstanceTree.isSameRow(rows[2], rows[2]), "the fold row compares")
+	scope:Destroy()
+	shownService:SetParent(nil)
+	hiddenService:SetParent(nil)
+	filtered:SetParent(nil)
+end
+
 do
 	local require = loader({})
 	local InstanceTree = require("Stores/InstanceTree")

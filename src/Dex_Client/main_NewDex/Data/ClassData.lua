@@ -35,6 +35,29 @@ return {
 		TimePosition = 62,
 	},
 
+	-- The services Studio's Explorer shows. The game's other services are folded away at the bottom.
+	shownServices = {
+		Workspace = true,
+		Players = true,
+		Lighting = true,
+		MaterialService = true,
+		NetworkClient = true,
+		ReplicatedFirst = true,
+		ReplicatedStorage = true,
+		ServerScriptService = true,
+		ServerStorage = true,
+		StarterGui = true,
+		StarterPack = true,
+		StarterPlayer = true,
+		Teams = true,
+		SoundService = true,
+		TextChatService = true,
+		VoiceChatService = true,
+		Chat = true,
+		LocalizationService = true,
+		TestService = true,
+	},
+
 	classExplorerOrder = {
 		Workspace = 0,
 		Players = 1,

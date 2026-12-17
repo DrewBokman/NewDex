@@ -247,6 +247,8 @@ function Reflection.FetchRMD(api)
 		classes[name] = {
 			Name = name,
 			ExplorerOrder = DataMaps.classExplorerOrder[name] or 9999,
+			-- A service Studio's Explorer doesn't show: folded away at the bottom of the game's children
+			HiddenService = if class.Tags.Service and not DataMaps.shownServices[name] then true else nil,
 		}
 
 		local orders = {}

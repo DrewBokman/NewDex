@@ -4,11 +4,16 @@ local Input = require(script.Parent.Parent.Parent.Core.Input)
 local Label = require(script.Parent.Parent.Parent.Components.Label)
 local Motion = require(script.Parent.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Parent.Core.New)
+local Sounds = require(script.Parent.Parent.Parent.Theme.Sounds)
 local State = require(script.Parent.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Parent.Theme)
 
 local INDENT = 16
+local INSERT_SIZE = 20 -- The + that shows on the hovered row
 local DOUBLE_CLICK = 0.3
+local SQUARED = 8 -- How far the selection reaches past an edge it shares with a selected row, more than any corner
+local NAME_SLACK = 12 -- Pixels past the end of a name that still drag the row; further right drags a box
+local RIPPLE_WINDOW = 0.6 -- Seconds a press on the row can take to select it and still ripple from there
 
 --[[
 	One row of the Explorer. context:
@@ -17,7 +22,13 @@ local DOUBLE_CLICK = 0.3
 	Draft: { Instance, Text, Focused, Editor }, what was typed for it, so it carries over when another row shows it.
 	Editor is the TextBox of the row editing it, if any.
 	DropTarget: State of { Instance, Valid } while something is dragged over a row
-	OnPressed(instance, input), OnSelected(instance), OnMenu(instance, position, isTouch), OnRenamed(instance, text)
+	OnPressed(instance, input, onName): onName is false when the row was pressed on its blank space, right of
+	the name, where a drag selects with a box instead of moving the row. OnSelected(instance), OnMenu(instance, position, isTouch), OnRenamed(instance, text)
+	OnInsert(instance, position): optional, the + on the hovered row, to add an object inside it
+	NeighborSelected(instance, offset): optional, whether the row offset rows away (-1 above, 1 below) is selected
+	Rows: optional State that changes when the rows around this one may have
+	A row with Fold is the one the services Studio doesn't show are folded under: its caret, or a click on
+	it, shows or folds them with Tree:SetHiddenShown.
 ]]
 return function(scope, item, container, context)
 	local tree, selection, draft = context.Tree, context.Selection, context.Draft
@@ -29,13 +40,43 @@ return function(scope, item, container, context)
 	local releasing = false -- The row is taking the editor's focus away, it's not the user leaving it
 
 	local row = New(scope, "TextButton", {
+		Name = "Row",
+		ClipsDescendants = true, -- The ripple stays inside the row
 		Position = UDim2.fromOffset(4, 0),
 		Size = UDim2.new(1, -8, 1, 0),
 		Parent = container,
 	})
 	Corner(scope, row, "Small")
+	-- The selection. Where the row above or below is selected too, it reaches past that edge and the row
+	-- clips it, so that side's corners are square and the selected rows read as one block.
+	local fill = New(scope, "Frame", {
+		Name = "SelectionFill",
+		BackgroundColor3 = Theme.color("Selected"),
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 0,
+		Parent = row,
+	})
+	Corner(scope, fill, "Small")
+	-- The selection grows out in a circle from where the row was pressed, then the row's own background
+	-- takes over
+	local ripple = New(scope, "Frame", {
+		Name = "Ripple",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = Theme.color("Selected"),
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 0,
+		Parent = row,
+	})
+	Corner(scope, ripple, "Full")
+	local pressedAt = nil -- { X, Y, Time, Instance } of the last press on the row, X and Y within it
+	local rippling = nil -- The instance whose selection is growing
+	local wasSelected = false
+	local shownFor = nil -- The instance wasSelected is about
 	local dropStroke = New(scope, "UIStroke", { Enabled = false, Thickness = 1, Parent = row })
 	local arrow = New(scope, "TextButton", {
+		Name = "Arrow",
 		Font = Theme.FontBold,
 		AnchorPoint = Vector2.new(0, 0.5),
 		Size = UDim2.fromOffset(20, 20),
@@ -45,8 +86,26 @@ return function(scope, item, container, context)
 		Parent = row,
 	})
 	local icon = Icon.new(scope, { AnchorPoint = Vector2.new(0, 0.5), Parent = row })
-	local name = Label(scope, { Parent = row })
+	local name = Label(scope, { Name = "NameLabel", Parent = row })
+	-- Adds an object inside the row's instance. Shows while the pointer is over the row.
+	local insert = New(scope, "TextButton", {
+		Name = "InsertButton",
+		AnchorPoint = Vector2.new(1, 0.5),
+		BackgroundColor3 = Theme.color("Hover"),
+		BackgroundTransparency = 1,
+		Font = Theme.FontBold,
+		Position = UDim2.new(1, -4, 0.5, 0),
+		Size = UDim2.fromOffset(INSERT_SIZE, INSERT_SIZE),
+		Text = "+",
+		TextColor3 = Theme.color("TextMuted"),
+		TextSize = Theme.Text.Title,
+		Visible = false,
+		ZIndex = 2,
+		Parent = row,
+	})
+	Corner(scope, insert, "Small")
 	local editor = New(scope, "TextBox", {
+		Name = "RenameBox",
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
 		ClipsDescendants = true,
@@ -60,12 +119,70 @@ return function(scope, item, container, context)
 	-- Background for the selection and hover, and an outline while something is dragged over the row
 	local function paint()
 		local data = item:get()
-		local selected = data ~= nil and selection:Has(data.Instance)
-		row.BackgroundTransparency = if selected
-			then Theme.transparency("Selected")
-			elseif hovered:get() then Theme.transparency("Hover")
-			else 1
-		row.BackgroundColor3 = Theme.color(if selected then "Selected" else "Hover"):get()
+		local selected = data ~= nil and data.Instance ~= nil and selection:Has(data.Instance)
+		local instance = data and data.Instance
+		-- Newly selected by a press on this row: grow from the press
+		local pressed = pressedAt
+		if
+			selected
+			and not (wasSelected and shownFor == instance)
+			and pressed
+			and pressed.Instance == instance
+			and os.clock() - pressed.Time < RIPPLE_WINDOW
+			and Motion.isActive()
+		then
+			pressedAt = nil
+			rippling = instance
+			local size = row.AbsoluteSize
+			local x, y = math.clamp(pressed.X, 0, size.X), math.clamp(pressed.Y, 0, size.Y)
+			-- Big enough to reach the row's farthest corner
+			local reach = Vector2.new(math.max(x, size.X - x), math.max(y, size.Y - y)).Magnitude
+			local diameter = math.ceil(2 * reach)
+			ripple.BackgroundTransparency = Theme.transparency("Selected")
+			ripple.Visible = true
+			Motion.set(ripple, {
+				Position = UDim2.fromOffset(x, y),
+				Size = UDim2.fromOffset(0, 0),
+			})
+			Motion.to(ripple, Motion.Slow, {
+				Size = UDim2.fromOffset(diameter, diameter),
+			}, function()
+				if rippling == instance then
+					rippling = nil
+					ripple.Visible = false
+					paint()
+				end
+			end)
+		elseif rippling ~= nil and (not selected or rippling ~= instance) then
+			-- Deselected, or the row shows something else now
+			rippling = nil
+			Motion.stop(ripple)
+			ripple.Visible = false
+		end
+		wasSelected, shownFor = selected, instance
+		selected = selected and rippling == nil
+		fill.Visible = selected
+		if selected then
+			local neighbor = context.NeighborSelected
+			local above = neighbor ~= nil and neighbor(instance, -1)
+			local below = neighbor ~= nil and neighbor(instance, 1)
+			local top = if above then SQUARED else 0
+			fill.Position = UDim2.fromOffset(0, -top)
+			fill.Size = UDim2.new(1, 0, 1, top + (if below then SQUARED else 0))
+			fill.BackgroundTransparency = Theme.transparency("Selected")
+		end
+		row.BackgroundTransparency = if not selected and hovered:get() then Theme.transparency("Hover") else 1
+		local showInsert = context.OnInsert ~= nil
+			and hovered:get()
+			and data ~= nil
+			and not data.Fold
+			and data.Instance ~= nil
+			and editing == nil
+		insert.Visible = showInsert
+		-- Long names stop short of it
+		local left = if data then (data.Depth - 1) * INDENT else 0
+		name.Size = UDim2.new(1, -left - 46 - (if showInsert then INSERT_SIZE + 4 else 0), 1, 0)
+		row.BackgroundColor3 = Theme.color("Hover"):get()
 		local target = context.DropTarget:get()
 		local isTarget = data ~= nil and target ~= nil and target.Instance == data.Instance
 		dropStroke.Enabled = isTarget
@@ -80,15 +197,20 @@ return function(scope, item, container, context)
 			return
 		end
 		local instance = data.Instance
-		local hasChildren = tree:HasChildren(instance)
-		arrow.Visible = hasChildren
+		local key = if data.Fold then "Fold" else instance
+		arrow.Visible = data.Fold == true or tree:HasChildren(instance)
 		local rotation = if data.Expanded then 90 else 0
-		if shownKey == data.Instance and arrow.Rotation ~= rotation then
+		if shownKey == key and arrow.Rotation ~= rotation then
 			Motion.to(arrow, Motion.Normal, { Rotation = rotation })
-		elseif shownKey ~= data.Instance then
+		elseif shownKey ~= key then
 			Motion.set(arrow, { Rotation = rotation }) -- The row was reused
 		end
-		shownKey = data.Instance
+		shownKey = key
+		icon.Visible = not data.Fold
+		if data.Fold then
+			name.Text = `Hidden services ({data.Count})`
+			return
+		end
 		name.Text = instance.Name
 
 		Icon.setClass(icon, instance.ClassName, tree:IsDisabled(instance))
@@ -96,7 +218,7 @@ return function(scope, item, container, context)
 
 	scope:Add(item:onChange(function(data)
 		listening:Clear()
-		if not data or data.Instance ~= shownKey then
+		if not data or (if data.Fold then "Fold" else data.Instance) ~= shownKey then
 			hovered:set(false) -- The pointer may not be over the row where it's shown now
 		end
 		if not data then
@@ -106,11 +228,12 @@ return function(scope, item, container, context)
 		arrow.Position = UDim2.new(0, left, 0.5, 0)
 		icon.Position = UDim2.new(0, left + 20, 0.5, 0)
 		name.Position = UDim2.fromOffset(left + 42, 0)
-		name.Size = UDim2.new(1, -left - 46, 1, 0)
 		editor.Position = UDim2.fromOffset(left + 40, 2)
 		editor.Size = UDim2.new(1, -left - 44, 1, -4)
 
-		tree:Watch(listening, data.Instance, update)
+		if data.Instance then
+			tree:Watch(listening, data.Instance, update)
+		end
 		update()
 		paint()
 	end))
@@ -118,6 +241,9 @@ return function(scope, item, container, context)
 	scope:Add(hovered:onChange(paint))
 	scope:Add(context.DropTarget:onChange(paint))
 	scope:Add(Theme.Mode:onChange(paint))
+	if context.Rows then
+		scope:Add(context.Rows:onChange(paint))
+	end
 
 	-- Hides the editor and keeps what was typed in the draft. The rename itself goes on.
 	local function stopEditing()
@@ -133,6 +259,7 @@ return function(scope, item, container, context)
 		editing = nil
 		editor.Visible = false
 		name.Visible = true
+		paint() -- The + comes back
 		if editor:IsFocused() then
 			releasing = true
 			editor:ReleaseFocus()
@@ -153,6 +280,7 @@ return function(scope, item, container, context)
 			editor.Text = if draft.Instance == instance then draft.Text else instance.Name
 			editor.Visible = true
 			name.Visible = false
+			paint() -- No + while renaming
 			task.defer(function() -- Otherwise the click takes focus back
 				if editing == instance and editor.Visible then
 					editor:CaptureFocus()
@@ -209,8 +337,27 @@ return function(scope, item, container, context)
 		local data = item:get()
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
 			hovered:set(true)
-		elseif data and input.UserInputType == Enum.UserInputType.MouseButton1 then
-			context.OnPressed(data.Instance, input)
+		elseif not data or data.Fold then
+			return -- Only opens and closes, on Activated
+		elseif insert.Visible and Input.isWithin(insert, input.Position) then
+			return -- The + has it
+		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+			pressedAt = {
+				X = input.Position.X - row.AbsolutePosition.X,
+				Y = input.Position.Y - row.AbsolutePosition.Y,
+				Time = os.clock(),
+				Instance = data.Instance,
+			}
+			local nameEnds = name.AbsolutePosition.X + name.TextBounds.X + NAME_SLACK
+			local onName = editing ~= nil or input.Position.X <= nameEnds
+			context.OnPressed(data.Instance, input, onName)
+		elseif input.UserInputType == Enum.UserInputType.Touch then
+			pressedAt = {
+				X = input.Position.X - row.AbsolutePosition.X,
+				Y = input.Position.Y - row.AbsolutePosition.Y,
+				Time = os.clock(),
+				Instance = data.Instance,
+			}
 		end
 	end)
 	scope:Connect(row.InputEnded, function(input)
@@ -223,6 +370,11 @@ return function(scope, item, container, context)
 		if not data then
 			return
 		end
+		Sounds.play("Select")
+		if data.Fold then
+			tree:SetHiddenShown(not data.Expanded)
+			return
+		end
 		local now = os.clock()
 		local isDouble = lastInstance == data.Instance and now - lastClick < DOUBLE_CLICK
 		lastClick, lastInstance = now, data.Instance
@@ -233,19 +385,44 @@ return function(scope, item, container, context)
 	end)
 	scope:Connect(row.MouseButton2Click, function()
 		local data = item:get()
-		if data then
+		if data and not data.Fold then
 			context.OnMenu(data.Instance, Input.pointer(), false)
 		end
 	end)
 	scope:Connect(row.TouchLongPress, function(positions, state)
 		local data = item:get()
-		if data and state == Enum.UserInputState.Begin then
+		if data and not data.Fold and state == Enum.UserInputState.Begin then
 			context.OnMenu(data.Instance, positions[1], true)
+		end
+	end)
+	scope:Connect(insert.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			insert.BackgroundTransparency = Theme.transparency("Hover")
+			insert.TextColor3 = Theme.color("Text"):get()
+		end
+	end)
+	scope:Connect(insert.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			insert.BackgroundTransparency = 1
+			insert.TextColor3 = Theme.color("TextMuted"):get()
+		end
+	end)
+	scope:Connect(insert.Activated, function()
+		local data = item:get()
+		if data and data.Instance and not data.Fold and context.OnInsert then
+			Sounds.play("Click")
+			local position = insert.AbsolutePosition + Vector2.new(0, insert.AbsoluteSize.Y + 2)
+			context.OnInsert(data.Instance, position)
 		end
 	end)
 	scope:Connect(arrow.Activated, function()
 		local data = item:get()
 		if data then
+			Sounds.play("Select")
+		end
+		if data and data.Fold then
+			tree:SetHiddenShown(not data.Expanded)
+		elseif data then
 			tree:SetExpanded(data.Instance, not data.Expanded)
 		end
 	end)

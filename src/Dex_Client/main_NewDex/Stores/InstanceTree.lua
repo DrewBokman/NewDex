@@ -25,9 +25,47 @@ local function readName(instance: Instance): string
 	return instance.Name
 end
 
---- Returns whether two rows look the same.
+--[[
+	Returns whether two rows look the same. Rows are { Instance, Depth, Expanded }, or for the row the services
+	Studio doesn't show are folded under, { Fold = true, Depth, Expanded, Count }.
+]]
 function InstanceTree.isSameRow(a, b): boolean
-	return a.Instance == b.Instance and a.Depth == b.Depth and a.Expanded == b.Expanded
+	return a.Instance == b.Instance and a.Depth == b.Depth and a.Expanded == b.Expanded and a.Count == b.Count
+end
+
+--[[
+	Adds the game's children (entries with Instance) at the top level to rows, with the services Studio's
+	Explorer doesn't show folded under a row at the bottom, and the rows of those shown. tree has _rmd,
+	_hiddenShown and _foldRow. add(child) adds a child's row and the rows under it.
+]]
+function InstanceTree.addTopLevel(tree, rows, children, add)
+	local hidden = {}
+	local classes = tree._rmd.Classes
+	local known = next(classes) ~= nil -- Without the API, nothing can be told apart
+	for _, child in children do
+		-- Hidden services, and internal objects such as FilteredSelection, which aren't in the API
+		local class = classes[child.ClassName]
+		if (known and not class) or (class and class.HiddenService) then
+			table.insert(hidden, child)
+		else
+			add(child)
+		end
+	end
+	if #hidden == 0 then
+		return
+	end
+	local open = tree._hiddenShown
+	local fold = tree._foldRow
+	if not fold or fold.Expanded ~= open or fold.Count ~= #hidden then
+		fold = { Fold = true, Depth = 1, Expanded = open, Count = #hidden }
+		tree._foldRow = fold
+	end
+	table.insert(rows, fold)
+	if open then
+		for _, child in hidden do
+			add(child)
+		end
+	end
 end
 
 --- Creates the tree of the game. RMD provides the order of classes.
@@ -61,6 +99,8 @@ function InstanceTree.new(scope, settings, rmd)
 		_rerunScheduled = false,
 		_nextRerun = 0, -- os.clock() before which no search is repeated
 		_revealing = nil,
+		_hiddenShown = false, -- The services Studio doesn't show are unfolded
+		_foldRow = nil,
 	}, InstanceTree)
 
 	self._update = Batch(scope, UPDATE_INTERVAL, function()
@@ -147,23 +187,36 @@ function InstanceTree:_rebuild()
 	end
 
 	local rows, maxDepth = {}, 1
-	local function visit(instance, depth)
-		maxDepth = math.max(maxDepth, depth)
-		for _, entry in self:_childrenOf(instance) do
-			local child = entry.Instance
-			local isOpen = self:IsExpanded(child)
-			local row = self._rowOf[child]
-			if not row or row.Depth ~= depth or row.Expanded ~= isOpen then
-				row = { Instance = child, Depth = depth, Expanded = isOpen }
-				self._rowOf[child] = row
-			end
-			table.insert(rows, row)
-			if isOpen then
-				visit(child, depth + 1)
-			end
+	local visit
+	local function add(child, depth)
+		local isOpen = self:IsExpanded(child)
+		local row = self._rowOf[child]
+		if not row or row.Depth ~= depth or row.Expanded ~= isOpen then
+			row = { Instance = child, Depth = depth, Expanded = isOpen }
+			self._rowOf[child] = row
+		end
+		table.insert(rows, row)
+		if isOpen then
+			visit(child, depth + 1)
 		end
 	end
-	visit(game, 1)
+	function visit(instance, depth)
+		maxDepth = math.max(maxDepth, depth)
+		for _, entry in self:_childrenOf(instance) do
+			add(entry.Instance, depth)
+		end
+	end
+	if self._found then
+		visit(game, 1) -- Search results show every service
+	else
+		local children = {}
+		for _, entry in self:_childrenOf(game) do
+			table.insert(children, entry.Instance)
+		end
+		InstanceTree.addTopLevel(self, rows, children, function(child)
+			add(child, 1)
+		end)
+	end
 
 	self.Notice:set(if self._found and self._foundLimited then `Showing the first {SEARCH_LIMIT} matches` else "")
 	self.MaxDepth:set(maxDepth)
@@ -309,6 +362,12 @@ function InstanceTree:_runSearch(quiet: boolean?)
 			self:_rerun()
 		end
 	end)
+end
+
+--- Shows or folds away the services Studio's Explorer doesn't show
+function InstanceTree:SetHiddenShown(shown: boolean)
+	self._hiddenShown = shown
+	self._update()
 end
 
 function InstanceTree:IsExpanded(instance: Instance): boolean

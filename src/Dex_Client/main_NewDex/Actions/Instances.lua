@@ -673,9 +673,41 @@ function Instances.topOf(instance: PVInstance): Vector3
 	return cframe.Position + Vector3.new(0, height / 2, 0)
 end
 
---- Moves the local character on top of the first part or model, still facing the way it did. Workspace
---- and Terrain are skipped, as they have no top to stand on. Fires Problem if nothing could be done.
+--- Whether the game uses Server Authority, where only the server can move characters
+function Instances.isServerAuthority(): boolean
+	local ok, result = pcall(function()
+		return (workspace :: any).AuthorityMode == (Enum :: any).AuthorityMode.Server
+	end)
+	return ok and result == true
+end
+
+--- Whether Teleport To asks the server: with Server Authority, unless there's no NewDex server
+function Instances.teleportsOnServer(): boolean
+	return Instances.isServerAuthority() and not Server.Local
+end
+
+--[[
+	Moves the local character on top of the first part or model, still facing the way it did. Workspace
+	and Terrain are skipped, as they have no top to stand on. Fires Problem if nothing could be done.
+	With Server Authority the server moves it, since a move made here would be undone, and parts only
+	the server has can be teleported to too. Yields then.
+]]
 function Instances:TeleportTo(instances: { Instance })
+	if Instances.teleportsOnServer() then
+		for _, item in instances do
+			local canStandOn = item:IsA("PVInstance") and not item:IsA("WorldRoot") and not item:IsA("Terrain")
+			if canStandOn then
+				local ok, problem = Server.invoke("Teleport", item, self._settings.Explorer.TeleportToOffset)
+				if not ok then
+					local reason = string.gsub(tostring(problem), "^[%w_%.]+:%d+: ", "")
+					self.Problem:Fire(`Couldn't teleport: {reason}`)
+				end
+				return
+			end
+		end
+		self.Problem:Fire("Select a part or model to teleport to.")
+		return
+	end
 	local character = Players.LocalPlayer.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not root:IsA("BasePart") then

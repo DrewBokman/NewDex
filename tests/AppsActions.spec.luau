@@ -641,4 +641,39 @@ do
 	part:Destroy()
 end
 
+-- With Server Authority, the server moves the character, and gets the target and the offset
+do
+	local part = newInstance("Tower", "Part", workspace)
+	known[part] = true -- The server has it
+	local actions, _, problems = newActions()
+	local asked = nil
+	handlers.teleport = function(target, offset)
+		asked = { target, offset }
+		return true
+	end
+	local isServerAuthority = Instances.isServerAuthority
+	Instances.isServerAuthority = function()
+		return true
+	end
+	settings.Explorer.TeleportToOffset = Vector3.new(0, 5, 0)
+	run(function()
+		actions:TeleportTo({ workspace, part })
+	end)
+	assert(requests[#requests] == "teleport", "the server is asked")
+	assert(asked and asked[1] == part and asked[2] == Vector3.new(0, 5, 0), "with the part and the offset")
+	assert(#problems == 0, "nothing went wrong")
+
+	handlers.teleport = function()
+		error("Your character hasn't spawned.", 0)
+	end
+	run(function()
+		actions:TeleportTo({ part })
+	end)
+	assert(problems[1] == "Couldn't teleport: Your character hasn't spawned.", `the server's reason is shown ({problems[1]})`)
+	Instances.isServerAuthority = isServerAuthority
+	settings.Explorer.TeleportToOffset = Vector3.zero
+	handlers.teleport = nil
+	part:Destroy()
+end
+
 print("Explorer action checks passed")

@@ -112,6 +112,39 @@ function Contexts:Select(instance: Instance)
 	end)
 end
 
+--[[
+	Selects an instance that was printed in the console and shows it in the Explorer. link is from
+	the console: an Instance on the client, or a Token for one on the server. Yields.
+	Returns whether it was found.
+]]
+function Contexts:ShowPrinted(link): boolean
+	if link.Instance then
+		local instance = link.Instance
+		if not instance:IsDescendantOf(game) then
+			return false
+		end
+		self:Switch("Client")
+		self.Client.Selection:Set({ instance })
+		self.Client.Tree:ClearSearchAndReveal(instance)
+		return true
+	elseif link.Token then
+		self:Switch("Server")
+		-- The server view starts first, which would clear the selection
+		local waited = 0
+		while not self._started and waited < 10 do
+			waited += task.wait(0.1)
+		end
+		local item = self.Server.Tree:LocatePrinted(link.Token)
+		if not item then
+			return false
+		end
+		self.Server.Selection:Set({ item })
+		self.Server.Tree:ClearSearchAndReveal(item)
+		return true
+	end
+	return false
+end
+
 --- Keeps whatever exists in both selected
 function Contexts:Switch(name: string)
 	if self.Current:get() == name then

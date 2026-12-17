@@ -1,6 +1,7 @@
 -- Server version of InstanceTree. Children are fetched when expanded, and changes are polled.
 
 local Batch = require(script.Parent.Parent.Core.Batch)
+local InstanceTree = require(script.Parent.InstanceTree)
 local RemoteInstance = require(script.Parent.RemoteInstance)
 local Server = require(script.Parent.Server)
 local Signal = require(script.Parent.Parent.Core.Signal)
@@ -77,6 +78,8 @@ function ServerTree.new(scope, settings, rmd)
 		_loading = false,
 		_problem = nil,
 		_revealing = nil,
+		_hiddenShown = false, -- The services Studio doesn't show are unfolded
+		_foldRow = nil,
 		_revealReady = false, -- The ancestors of _revealing were loaded, so it's shown now or never
 	}, ServerTree)
 
@@ -172,25 +175,36 @@ function ServerTree:_rebuild()
 
 	local rows, maxDepth, hidden = {}, 1, 0
 	local rowOf = {}
-	local function visit(instance, depth)
-		maxDepth = math.max(maxDepth, depth)
-		local children = if self._found then self._found[instance] else self._children[instance]
-		hidden += self._truncated[instance] or 0
-		for _, child in children or {} do
-			local isOpen = self:IsExpanded(child)
-			local row = self._rowOf[child]
-			if not row or row.Depth ~= depth or row.Expanded ~= isOpen then
-				row = { Instance = child, Depth = depth, Expanded = isOpen }
-			end
-			rowOf[child] = row
-			table.insert(rows, row)
-			if isOpen then
-				visit(child, depth + 1)
-			end
+	local visit
+	local function add(child, depth)
+		local isOpen = self:IsExpanded(child)
+		local row = self._rowOf[child]
+		if not row or row.Depth ~= depth or row.Expanded ~= isOpen then
+			row = { Instance = child, Depth = depth, Expanded = isOpen }
+		end
+		rowOf[child] = row
+		table.insert(rows, row)
+		if isOpen then
+			visit(child, depth + 1)
 		end
 	end
-	if self._root then
-		visit(self._root, 1)
+	local function childrenOf(instance)
+		hidden += self._truncated[instance] or 0
+		return (if self._found then self._found[instance] else self._children[instance]) or {}
+	end
+	function visit(instance, depth)
+		maxDepth = math.max(maxDepth, depth)
+		for _, child in childrenOf(instance) do
+			add(child, depth)
+		end
+	end
+	if self._root and self._found then
+		visit(self._root, 1) -- Search results show every service
+	elseif self._root then
+		-- The services Studio's Explorer doesn't show are folded away at the bottom
+		InstanceTree.addTopLevel(self, rows, childrenOf(self._root), function(child)
+			add(child, 1)
+		end)
 	end
 	self._rowOf = rowOf
 	local notice = self._problem
@@ -368,6 +382,12 @@ function ServerTree:IsExpanded(instance): boolean
 	return self._expanded[instance] == true
 end
 
+--- Shows or folds away the services Studio's Explorer doesn't show
+function ServerTree:SetHiddenShown(shown: boolean)
+	self._hiddenShown = shown
+	self._update()
+end
+
 function ServerTree:HasChildren(instance): boolean
 	if self._found then
 		return self._found[instance] ~= nil
@@ -457,6 +477,17 @@ end
 --- Yields. Returns the RemoteInstance for a client instance, or nil.
 function ServerTree:Locate(instance: Instance)
 	local ok, chain = Server.request("locate", instance)
+	if not ok then
+		return nil
+	end
+	local located = RemoteInstance.fromChain(chain)
+	self:CheckRows()
+	return located
+end
+
+--- Yields. Finds an instance that code run with Dex printed on the server, from its link's number
+function ServerTree:LocatePrinted(token: number)
+	local ok, chain = Server.request("locatePrinted", token)
 	if not ok then
 		return nil
 	end
