@@ -101,7 +101,7 @@ local tree = {
 		SegmentedControl = "SegmentedControl",
 	},
 	Core = { Input = "Input", New = "New", State = "State" },
-	Theme = { Motion = "Motion" },
+	Theme = { Motion = "Motion", Sounds = "Sounds" },
 	Shell = { Geometry = "Geometry" },
 }
 for _, folder in tree do
@@ -155,10 +155,21 @@ modules.Input = {
 	drag = function(_, _, onMove, onEnd)
 		table.insert(drags, { Move = onMove, End = onEnd })
 	end,
+	-- Dex's guis ignore the inset, so offsets in them start above AbsolutePosition's space
+	toOffset = function(parent, position)
+		return Vector2.new(position.X, position.Y) - (parent.AbsolutePosition or Vector2.new(0, 0))
+	end,
 }
 
 -- Applies everything right away, like Motion does with animations off. isActive() is Active, and
 -- tweens made with an info, which delayed() marks with its delay, are recorded in Tweens.
+-- Records the sounds played, by name
+modules.Sounds = {
+	Played = {},
+	play = function(name)
+		table.insert(modules.Sounds.Played, name)
+	end,
+}
 modules.Motion = {
 	Enabled = State.value(true),
 	Reduced = State.value(false),
@@ -167,8 +178,10 @@ modules.Motion = {
 	Fast = {},
 	Normal = {},
 	Slow = {},
-	Enter = {},
-	Settle = {},
+	Enter = { Time = 0.55 },
+	Settle = { Time = 0.4 },
+	Appear = { Name = "Appear" },
+	Disappear = { Name = "Disappear" },
 	isActive = function()
 		return modules.Motion.Active
 	end,
@@ -193,6 +206,13 @@ modules.Motion = {
 	popIn = function(scale)
 		scale.Scale = 1
 	end,
+	Fades = {},
+	fade = function(root, appearing, info, onDone)
+		table.insert(modules.Motion.Fades, { Root = root, Appearing = appearing, Info = info })
+		if onDone then
+			onDone()
+		end
+	end,
 }
 
 -- Colors are States of their own names
@@ -203,6 +223,12 @@ modules.Theme = {
 	FontBold = "FontBold",
 	Text = { Small = 13, Body = 14, Title = 15, Display = 28 },
 	Radius = { Small = "Small", Medium = "Medium", Large = "Large", Full = "Full" },
+	radius = function(size)
+		return size
+	end,
+	transparency = function()
+		return 0
+	end,
 	color = function(name)
 		colors[name] = colors[name] or State.value(name)
 		return colors[name]
@@ -214,14 +240,25 @@ modules.Theme = {
 	end,
 }
 
+local topbarFree = nil -- The free part of Roblox's top bar, as a Rect, or nil for none
 local function game(touch: boolean)
 	local services = {
 		UserInputService = { TouchEnabled = touch, InputBegan = signal() },
-		GuiService = {
+		GuiService = setmetatable({
 			GetGuiInset = function()
 				return Vector2.new(0, 0)
 			end,
-		},
+			GetPropertyChangedSignal = function()
+				return signal()
+			end,
+		}, {
+			__index = function(_, key)
+				if key == "TopbarInset" then
+					return topbarFree
+				end
+				return nil
+			end,
+		}),
 	}
 	return {
 		GetService = function(_, name)
@@ -266,19 +303,128 @@ local function newWorkspace(screen, touch: boolean?)
 	return workspace, gui, add
 end
 
---- The title bar's button with that text, or the resizer if text is nil
+--- The title bar's button with that text, or the bottom right resize corner if text is nil
 local function button(window, text: string?)
 	return find(function(object)
 		if object.ClassName ~= "TextButton" or not isInside(object, window.Frame) then
 			return false
 		end
-		return if text then object.Text == text else object.ZIndex == 5
+		if text then
+			return object.Text == text
+		end
+		return object.ZIndex == 6 and object.Position.X.Scale == 1 and object.Position.Y.Scale == 1
 	end)
 end
 
 local function frameBox(window)
 	local position, size = window.Frame.Position, window.Frame.Size
 	return position.X.Offset, position.Y.Offset, size.X.Offset, size.Y.Offset
+end
+
+-- A floating window fades in and out by its own transparencies, growing from and shrinking to its middle
+do
+	local _, _, add = newWorkspace(Vector2.new(1280, 720))
+	local console = add("Console", Vector2.new(400, 300))
+	modules.Motion.Active = true
+	table.clear(modules.Motion.Tweens)
+	table.clear(modules.Motion.Fades)
+	console.Open:set(true)
+	local fadeIn = modules.Motion.Fades[1]
+	assert(fadeIn and fadeIn.Root == console.Frame and fadeIn.Appearing and fadeIn.Info.Name == "Appear", "it fades in")
+	local grow, move
+	for _, tween in modules.Motion.Tweens do
+		if tween.Object == console.Scale and tween.Properties.Scale == 1 then
+			grow = tween
+		elseif tween.Object == console.Frame and tween.Properties.Position then
+			move = tween
+		end
+	end
+	assert(grow and move and grow.Info == move.Info, "it grows as it moves, with the same easing, so it stays centered")
+	assert(console.Frame.Visible and console.Scale.Scale == 1, "shown, at full size")
+	local x, y = frameBox(console)
+	assert(x == 440 and y == 210, `in its place ({x}, {y})`)
+
+	table.clear(modules.Motion.Fades)
+	console.Open:set(false)
+	local fadeOut = modules.Motion.Fades[1]
+	assert(fadeOut and not fadeOut.Appearing and fadeOut.Info.Name == "Disappear", "it fades out")
+	assert(not console.Frame.Visible and console.Scale.Scale == 1, "then it's hidden, ready to open again")
+	modules.Motion.Active = false
+end
+
+-- Opening and closing a window make their sounds
+do
+	local _, _, add = newWorkspace(Vector2.new(1280, 720))
+	local console = add("Console", Vector2.new(400, 300))
+	table.clear(modules.Sounds.Played)
+	console.Open:set(true)
+	console.Open:set(false)
+	assert(modules.Sounds.Played[1] == "Open" and modules.Sounds.Played[2] == "Close", "open, then close")
+end
+
+-- A floating window resizes from its left edge and its top left corner, and hovering one lights its edges
+do
+	local _, _, add = newWorkspace(Vector2.new(1280, 720))
+	local console = add("Console", Vector2.new(400, 300))
+	console.Open:set(true)
+	local x0, y0, w0, h0 = frameBox(console)
+	-- The area along the left edge: as tall as the window, at its left
+	local left = find(function(object)
+		return object.ClassName == "TextButton"
+			and isInside(object, console.Frame)
+			and object.ZIndex == 5
+			and object.Size.Y.Scale == 1
+			and object.Position.X.Scale == 0
+	end)
+	assert(left, "the left edge has its own area")
+	left.InputBegan:Fire(click)
+	drags[#drags].Move(Vector2.new(0, 0), Vector2.new(-60, 0))
+	drags[#drags].End(Vector2.new(0, 0))
+	local x, y, w, h = frameBox(console)
+	assert(x == x0 - 60 and w == w0 + 60 and y == y0 and h == h0, `wider to the left ({x}, {w})`)
+
+	local leftBar = find(function(object)
+		return object.ClassName == "Frame" and isInside(object, console.Frame) and object.Size.X.Offset == 2
+			and object.Position.X.Scale == 0
+	end)
+	left.MouseEnter:Fire()
+	assert(leftBar.BackgroundTransparency < 0.5, "hovering an edge lights it")
+	left.MouseLeave:Fire()
+	assert(leftBar.BackgroundTransparency == 1, "and it goes out after")
+end
+
+-- A window pushed into a corner docks on that side
+do
+	local workspace, _, add = newWorkspace(Vector2.new(1280, 720))
+	local console = add("Console", Vector2.new(400, 300))
+	console.Open:set(true)
+	local title = find(function(object)
+		return object.ClassName == "TextButton" and object.Parent == console.Frame and object.Size.Y.Offset == 30
+	end)
+	local startX, startY = console.Frame.Position.X.Offset, console.Frame.Position.Y.Offset
+	title.InputBegan:Fire(click)
+	local drag = drags[#drags]
+	drag.Move(Vector2.new(0, 0), Vector2.new(-startX - 30, -startY))
+	assert(workspace._preview.Visible and workspace._zone.Side == "Left", "the left side's zone shows")
+	drag.End(Vector2.new(0, 0))
+	assert(console.Docked:get() == "Left", "it docks on the left")
+end
+
+-- Windows stay out from under Roblox's top bar buttons
+do
+	topbarFree = roblox.Rect.new(60, 0, 1180, 44)
+	local workspace, _, add = newWorkspace(Vector2.new(1280, 720))
+	local explorer = add("Explorer", nil, "Left")
+	local console = add("Console", Vector2.new(400, 300))
+	explorer.Open:set(true)
+	console.Open:set(true)
+	local _, y, _, height = frameBox(explorer)
+	assert(y == 44 and height == 720 - 44, `the left side starts below the buttons ({y}, {height})`)
+	workspace:_float(console, Vector2.new(500, 0))
+	assert(console.FloatPosition.Y == 0, "a window between the buttons stays at the top")
+	workspace:_float(console, Vector2.new(1000, 0))
+	assert(console.FloatPosition.Y == 44, "one under the right buttons moves below them")
+	topbarFree = nil
 end
 
 -- The dock button shows a side that was collapsed, instead of docking the window out of sight
@@ -324,9 +470,10 @@ do
 	end)
 	title.InputBegan:Fire(click)
 	local drag = drags[#drags]
-	drag.Move(Vector2.new(1700, 400), Vector2.new(1100, 0))
-	drag.End(Vector2.new(1700, 400))
-	assert(console.Docked:get() == nil and console.Frame.Position.X.Offset == 1700, "the console was dragged right")
+	-- Near the right side, but not in its zone: it doesn't dock
+	drag.Move(Vector2.new(1160, 400), Vector2.new(560, 0))
+	drag.End(Vector2.new(1160, 400))
+	assert(console.Docked:get() == nil and console.Frame.Position.X.Offset == 1160, "the console was dragged right")
 
 	gui.AbsoluteSize = Vector2.new(1000, 600)
 	local x, y, width, height = frameBox(console)
@@ -391,14 +538,20 @@ end
 
 -- Two docked sides on a narrow screen leave some of the game between them, or only one is shown
 do
-	local function dockLeft(window)
+	local function dockLeft(window, workspace)
 		local title = find(function(object)
 			return object.ClassName == "TextButton" and object.Parent == window.Frame and object.Size.Y.Offset == 30
 		end)
 		title.InputBegan:Fire(click)
 		local drag = drags[#drags]
-		drag.Move(Vector2.new(10, 200), Vector2.new(-400, 0))
+		-- Docking goes by the pointer: the window at the edge isn't enough, the pointer has to be in the strip
+		local startX = window.Frame.Position.X.Offset
+		drag.Move(Vector2.new(300, 200), Vector2.new(-startX + 10, 0))
+		assert(not workspace._preview.Visible, "the window at the edge, with the pointer far from it")
+		drag.Move(Vector2.new(10, 200), Vector2.new(-startX + 10, 0))
+		assert(workspace._preview.Visible, "the pointer in the strip")
 		drag.End(Vector2.new(10, 200))
+		assert(not workspace._preview.Visible, "and goes once it's dropped")
 		assert(window.Docked:get() == "Left", "dragged to the left edge, it docks there")
 	end
 
@@ -407,7 +560,7 @@ do
 	local model = add("Model Viewer", Vector2.new(380, 300))
 	explorer.Open:set(true)
 	model.Open:set(true)
-	dockLeft(model)
+	dockLeft(model, workspace)
 	local leftX, _, leftWidth = frameBox(model)
 	local rightX = frameBox(explorer)
 	assert(leftX == 0 and leftX + leftWidth + 120 <= rightX, `the sides cover the game ({leftWidth}, {rightX})`)
@@ -418,7 +571,7 @@ do
 	local narrowModel = addNarrow("Model Viewer", Vector2.new(380, 300))
 	narrowExplorer.Open:set(true)
 	narrowModel.Open:set(true)
-	dockLeft(narrowModel)
+	dockLeft(narrowModel, narrow)
 	assert(narrow._sides.Right.Hidden:get() and not narrow._sides.Left.Hidden:get(), "too narrow: the other side hides")
 	narrow._sides.Right.Tab.Activated:Fire()
 	assert(not narrow._sides.Right.Hidden:get() and narrow._sides.Left.Hidden:get(), "its tab swaps them")
@@ -461,6 +614,21 @@ do
 	assert(highlight.BackgroundTransparency > 0.3, "and goes back after")
 end
 
+-- A floating window opens again where it was, although the gui starts above AbsolutePosition's space
+do
+	local workspace, gui, add = newWorkspace(Vector2.new(1280, 756))
+	gui.AbsolutePosition = Vector2.new(0, -36) -- Ignores the inset, like Dex's guis
+	local about = add("About", Vector2.new(300, 200))
+	about.Open:set(true)
+	local placed = about.Frame.Position
+	-- Roblox measures AbsolutePosition from below the top bar
+	about.Frame.AbsolutePosition = Vector2.new(placed.X.Offset, placed.Y.Offset - 36)
+	about.Open:set(false)
+	about.Open:set(true)
+	assert(about.Frame.Position == placed, `it opens where it was ({about.Frame.Position}, was {placed})`)
+	local _ = workspace
+end
+
 -- As Dex starts, docked windows are laid out where they end up, then slide in one after another
 do
 	local workspace, _, add = newWorkspace(Vector2.new(1280, 720))
@@ -490,13 +658,14 @@ do
 		"and Properties into the slot under it, so the Explorer doesn't move again"
 	)
 	local tab = workspace._sides.Right.Tab
-	local tabSlides = 0
+	local tabSlides = {}
 	for _, tween in modules.Motion.Tweens do
 		if tween.Object == tab and tween.Info.Delay then
-			tabSlides += 1
+			table.insert(tabSlides, tween)
 		end
 	end
-	assert(tabSlides == 1, "the side's tab comes out once, with its first window")
+	assert(#tabSlides == 1, "the side's tab comes out once")
+	assert(tabSlides[1].Info.Delay >= second.Info.Delay + modules.Motion.Enter.Time, "after the windows are in")
 
 	-- With animations off they just open
 	local other, _, addOther = newWorkspace(Vector2.new(1280, 720))
@@ -572,11 +741,23 @@ do
 	assert(unload.Parent.ClassName == "Frame", "the settings rows don't scroll away")
 	assert(row("Covered").Parent.ClassName == "ScrollingFrame", "the apps scroll")
 	gui.AbsoluteSize = Vector2.new(800, 1000)
-	assert(panel.Size.Y.Offset == 8 * 32 + 9 + 3 * 32 + 12, "on a tall screen everything shows")
+	assert(panel.Size.Y.Offset == 2 * 24 + 8 * 32 + 9 + 3 * 32 + 12, "on a tall screen everything shows, with the captions")
 
+	local dex = find(function(object)
+		return object.ClassName == "TextButton" and object.Text == "Dex"
+	end, first)
+	local panelOpen = { Visible = true, Closed = false, Shown = true }
 	for _, entry in apps do
+		dex.Activated:Fire()
+		assert(panel.Visible, "the panel opens")
 		row(entry.Name).Activated:Fire()
+		panelOpen[entry.Name] = panel.Visible
+		if panel.Visible then
+			dex.Activated:Fire()
+		end
 	end
+	assert(not panelOpen.Closed and not panelOpen.Covered, "opening or showing a window closes the panel")
+	assert(panelOpen.Visible, "closing one leaves it open, to close others")
 	assert(apps[1].Calls[1] == "open", "a closed app opens")
 	assert(apps[2].Calls[1] == "close", "an app that can be seen closes")
 	assert(apps[3].Calls[1] == "show", "an app that's open but can't be seen is brought into view")
@@ -587,6 +768,20 @@ do
 	assert(panel.Visible, "the button opens the panel")
 	unload.Activated:Fire()
 	assert(unloaded == 1 and not panel.Visible, "Unload Dex closes the panel and asks to unload")
+
+	-- With animations, the panel fades in and out by its own transparencies, so its blur keeps working
+	modules.Motion.Active = true
+	table.clear(modules.Motion.Fades)
+	dex.Activated:Fire()
+	local fadeIn = modules.Motion.Fades[1]
+	assert(fadeIn and fadeIn.Root == panel and fadeIn.Appearing and fadeIn.Info.Name == "Appear", "the panel fades in")
+	assert(panel.Parent == gui and panel.Visible, "shown, in its place")
+	table.clear(modules.Motion.Fades)
+	dex.Activated:Fire()
+	local fadeOut = modules.Motion.Fades[1]
+	assert(fadeOut and not fadeOut.Appearing and fadeOut.Info.Name == "Disappear", "it fades out")
+	assert(not panel.Visible, "then it's hidden")
+	modules.Motion.Active = false
 
 	local animations = row("Animations")
 	local detail = find(function(object)

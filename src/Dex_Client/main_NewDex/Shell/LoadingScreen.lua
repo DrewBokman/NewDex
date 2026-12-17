@@ -8,9 +8,9 @@ local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
 local BACKDROP = 0.55 -- How much of the game shows through the backdrop
-local INTRO = 0.6 -- Seconds before the first step is shown, while the panel comes in
-local STEP = 0.4 -- Each step stays at least this long, so it can be read
-local STATUS_Y = 86
+local INTRO = 0.45 -- Seconds before the first step is shown, while the panel comes in
+local STEP = 0.3 -- Each step stays at least this long, so it can be read
+local STATUS_Y = 104
 
 --[[
 	Returns setProgress(text, progress), close(), and fail(text), which shows why Dex couldn't start.
@@ -28,17 +28,19 @@ return function(scope, parent: Instance, version: string)
 		Parent = parent,
 	})
 	local backdrop = New(scope, "Frame", {
+		Name = "Backdrop",
 		BackgroundColor3 = Color3.new(0, 0, 0),
 		BackgroundTransparency = 1,
 		Size = UDim2.fromScale(1, 1),
 		Parent = gui,
 	})
 	local panel = New(scope, "Frame", {
+		Name = "Panel",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundColor3 = Theme.color("Surface"),
 		BackgroundTransparency = 1,
 		Position = UDim2.new(0.5, 0, 0.5, 18),
-		Size = UDim2.fromOffset(320, 140),
+		Size = UDim2.fromOffset(320, 158),
 		Parent = gui,
 	})
 	Corner(scope, panel, "Large")
@@ -46,6 +48,7 @@ return function(scope, parent: Instance, version: string)
 	local scale = New(scope, "UIScale", { Scale = 0.88, Parent = panel })
 
 	local title = Label(scope, {
+		Name = "Title",
 		Font = Theme.FontBold,
 		Position = UDim2.fromOffset(20, 26),
 		Size = UDim2.new(1, -40, 0, 30),
@@ -55,6 +58,7 @@ return function(scope, parent: Instance, version: string)
 		Parent = panel,
 	})
 	local underline = New(scope, "Frame", {
+		Name = "Underline",
 		BackgroundColor3 = Theme.color("Accent"),
 		BackgroundTransparency = 0,
 		Position = UDim2.fromOffset(21, 50),
@@ -62,16 +66,29 @@ return function(scope, parent: Instance, version: string)
 		Parent = panel,
 	})
 	Corner(scope, underline, "Full")
+	-- Who remade Dex, then the original's author and the version
 	local subtitle = Label(scope, {
+		Name = "Subtitle",
+		Font = Theme.FontBold,
 		Position = UDim2.fromOffset(28, 58),
 		Size = UDim2.new(1, -40, 0, 18),
-		Text = `Developed by Moon - {version}`,
+		Text = "Remade by DrewBokman",
+		TextTransparency = 1,
+		Parent = panel,
+	})
+	local origin = Label(scope, {
+		Name = "Credit",
+		Position = UDim2.fromOffset(28, 76),
+		Size = UDim2.new(1, -40, 0, 16),
+		Text = `Original Dex by Moon · {version}`,
 		TextColor3 = Theme.color("TextMuted"),
+		TextSize = Theme.Text.Small,
 		TextTransparency = 1,
 		Parent = panel,
 	})
 	local failed = State.value(false)
 	local status = Label(scope, {
+		Name = "Status",
 		Position = UDim2.fromOffset(20, STATUS_Y + 6),
 		Size = UDim2.new(1, -40, 0, 18),
 		-- Follows the theme like Theme.color, and turns Danger if Dex couldn't start
@@ -82,14 +99,16 @@ return function(scope, parent: Instance, version: string)
 		Parent = panel,
 	})
 	local track = New(scope, "Frame", {
+		Name = "ProgressTrack",
 		BackgroundColor3 = Theme.color("Hover"),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(20, 116),
+		Position = UDim2.fromOffset(20, 134),
 		Size = UDim2.new(1, -40, 0, 4),
 		Parent = panel,
 	})
 	Corner(scope, track, "Full")
 	local bar = New(scope, "Frame", {
+		Name = "ProgressBar",
 		BackgroundColor3 = Color3.new(1, 1, 1), -- The gradient gives it the accent color
 		BackgroundTransparency = 0,
 		Size = UDim2.fromScale(0, 1),
@@ -98,6 +117,7 @@ return function(scope, parent: Instance, version: string)
 	Corner(scope, bar, "Full")
 	-- A lighter band that sweeps along the bar while Dex loads
 	local shine = New(scope, "UIGradient", {
+		Name = "Shine",
 		Color = State.computed(scope, { Theme.Mode }, function()
 			local accent = Theme.color("Accent"):get()
 			local light = accent:Lerp(Color3.new(1, 1, 1), 0.45)
@@ -120,6 +140,7 @@ return function(scope, parent: Instance, version: string)
 		{ title, "TextTransparency" },
 		{ underline, "BackgroundTransparency" },
 		{ subtitle, "TextTransparency" },
+		{ origin, "TextTransparency" },
 		{ status, "TextTransparency" },
 		{ track, "BackgroundTransparency" },
 		{ bar, "BackgroundTransparency" },
@@ -142,14 +163,15 @@ return function(scope, parent: Instance, version: string)
 	reveal(scale, Motion.Settle, { Scale = 1 })
 	reveal(panel, Motion.Enter, { BackgroundTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) })
 	reveal(stroke, Motion.Enter, { Transparency = 0 })
-	reveal(title, after(0.1), { TextTransparency = 0, Position = UDim2.fromOffset(20, 16) })
-	reveal(underline, after(0.22), { Size = UDim2.fromOffset(28, 3) })
-	reveal(subtitle, after(0.28), { TextTransparency = 0, Position = UDim2.fromOffset(20, 58) })
-	reveal(track, after(0.36), { BackgroundTransparency = 0 })
+	reveal(title, after(0.08), { TextTransparency = 0, Position = UDim2.fromOffset(20, 16) })
+	reveal(underline, after(0.18), { Size = UDim2.fromOffset(28, 3) })
+	reveal(subtitle, after(0.22), { TextTransparency = 0, Position = UDim2.fromOffset(20, 58) })
+	reveal(origin, after(0.28), { TextTransparency = 0, Position = UDim2.fromOffset(20, 76) })
+	reveal(track, after(0.32), { BackgroundTransparency = 0 })
 	if animated then
 		local sweep = TweenService:Create(
 			shine,
-			TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 0.2),
+			TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 0.2),
 			{ Offset = Vector2.new(1, 0) }
 		)
 		scope:Add(sweep)

@@ -24,9 +24,11 @@ local ClickToSelect = require(script.Apps.Explorer.ClickToSelect)
 local ConsoleApp = require(script.Apps.Console)
 local Contexts = require(script.Stores.Contexts)
 local ContextSwitcher = require(script.Shell.ContextSwitcher)
+local Credits = require(script.Data.Credits)
 local Dialog = require(script.Components.Dialog)
 local Editors = require(script.Components.Editors)
 local ExplorerApp = require(script.Apps.Explorer)
+local Goodbye = require(script.Shell.Goodbye)
 local Instances = require(script.Actions.Instances)
 local InstanceTree = require(script.Stores.InstanceTree)
 local Launcher = require(script.Shell.Launcher)
@@ -48,12 +50,16 @@ local ServerAccess = require(script.Stores.ServerAccess)
 local ServerTree = require(script.Stores.ServerTree)
 local Settings = require(script.Stores.Settings)
 local SettingsApp = require(script.Apps.Settings)
+local Sounds = require(script.Theme.Sounds)
 local State = require(script.Core.State)
 local Workspace = require(script.Shell.Workspace)
 
 local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 local dex = script
 local scope = Scope.new()
+-- Custom sounds, from Config.Sounds or the attributes of portable Dex's folder
+Sounds.configure(dex.Parent)
+Sounds.preload()
 
 -- Portable Dex runs without the NewDex server: no server view, and edits stay on this client
 local isPortable = dex.Parent ~= nil and dex.Parent:GetAttribute("Portable") == true
@@ -65,11 +71,20 @@ if isPortable then
 	Server.Local = LocalActions()
 end
 
-local function unload()
+-- linger keeps this script running that long after Dex closes, for the goodbye's sounds
+local function unload(linger: number?)
 	if not scope:IsDestroyed() then
 		Menu.close()
 		scope:Destroy()
-		dex:Destroy()
+		if linger and linger > 0 then
+			task.delay(linger, function()
+				Sounds.clear()
+				dex:Destroy()
+			end)
+		else
+			Sounds.clear()
+			dex:Destroy()
+		end
 	end
 end
 
@@ -130,7 +145,13 @@ local function start()
 		return
 	end
 	-- Above the game's own interface, so it can be inspected while it's open, but below Dex's menus and dialogs
-	local shellGui = New(scope, "ScreenGui", { Name = "Dex_Shell", DisplayOrder = 99990, Parent = playerGui })
+	-- Dex's guis cover the whole screen, under Roblox's top bar too
+	local shellGui = New(scope, "ScreenGui", {
+		Name = "Dex_Shell",
+		DisplayOrder = 99990,
+		IgnoreGuiInset = true,
+		Parent = playerGui,
+	})
 	-- Shown when Dex has loaded, with the windows
 	local launcherGui = New(scope, "ScreenGui", {
 		Name = "Dex_Launcher",
@@ -139,7 +160,12 @@ local function start()
 		IgnoreGuiInset = true,
 		Parent = playerGui,
 	})
-	local overlay = New(scope, "ScreenGui", { Name = "Dex_Overlay", DisplayOrder = 100000, Parent = playerGui })
+	local overlay = New(scope, "ScreenGui", {
+		Name = "Dex_Overlay",
+		DisplayOrder = 100000,
+		IgnoreGuiInset = true,
+		Parent = playerGui,
+	})
 
 	local function createContext(tree, access, isServer)
 		local selection = Selection.new(scope)
@@ -180,9 +206,11 @@ local function start()
 	explorer = windows:AddWindow({
 		Title = "Explorer",
 		Dock = "Right",
+		Translucent = true,
 		Build = function(windowScope, content)
 			ContextSwitcher(windowScope, content, {
 				Context = contexts.Current,
+				Solid = true, -- Only the list is see-through
 				OnSelected = if isPortable
 					then nil
 					else function(name)
@@ -198,6 +226,7 @@ local function start()
 						IsServer = name == "Server",
 						API = api,
 						Overlay = overlay,
+						Solid = true,
 						ViewModel = function(instance)
 							viewed:set(instance)
 							modelWindow.Show()
@@ -237,6 +266,20 @@ local function start()
 			console = ConsoleApp(windowScope, content, {
 				Logs = logs,
 				Open = consoleOpen,
+				-- An instance printed by code run with Dex: select it in the Explorer
+				OnLink = function(link)
+					task.spawn(function()
+						if contexts:ShowPrinted(link) then
+							explorer.Show()
+						else
+							logs:Add(
+								if link.Token then "Server" else "Client",
+								"That instance doesn't exist anymore.",
+								Enum.MessageType.MessageWarning
+							)
+						end
+					end)
+				end,
 				Views = if isPortable then { "Client" } else { "Client", "Server" },
 			})
 		end,
@@ -273,6 +316,9 @@ local function start()
 				Settings = Settings,
 				Opened = settingsOpened,
 				OnChanged = function(category)
+					if category == "ScriptEditor" then
+						return -- The editor reads its settings as it needs them
+					end
 					for _, context in { client, server } do
 						if category == "Explorer" then
 							context.Tree:Refresh()
@@ -292,7 +338,7 @@ local function start()
 		Title = "About",
 		Size = Vector2.new(340, 360),
 		Build = function(windowScope, content)
-			AboutApp(windowScope, content, { Version = VERSION })
+			AboutApp(windowScope, content, { Version = VERSION, Credits = Credits })
 		end,
 	})
 	for _, context in { client, server } do
@@ -391,7 +437,9 @@ local function start()
 				OnSubmit = function()
 					-- So the server stops sending this copy its output
 					Server.close()
-					task.defer(unload)
+					-- A little goodbye, which plays on after Dex's windows are gone
+					local ok, length = pcall(Goodbye, playerGui)
+					task.defer(unload, if ok then length else 0)
 				end,
 			})
 		end,
@@ -403,6 +451,7 @@ local function start()
 	end
 	-- As the loading screen fades, the Explorer and Properties slide in and the Dex button drops in
 	closeLoading()
+	Sounds.play("Ready")
 	launcherGui.Enabled = true
 	launcher.Enter(0.3)
 	windows:Enter({ explorer, propertiesWindow }, 0.1)
