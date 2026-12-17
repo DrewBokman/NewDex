@@ -8,6 +8,8 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # To commit What's New when the changelog changed
     steps:
       - uses: actions/checkout@v5
 
@@ -19,7 +21,27 @@ jobs:
         run: selene generate-roblox-std
 
       - name: Lint
-        run: selene src module adonis
+        run: selene src module adonis scripts
+
+      # What's New is made from docs/Changelog.md. The build below always uses it as the changelog is
+      # now. On main, it's committed back only when the changelog brought something new, so the
+      # changelog is the only file to edit. That commit starts no workflows: [skip ci] skips them, and
+      # pushes made with GITHUB_TOKEN don't start any anyway.
+      - name: Update What's New from the changelog
+        run: |
+          lune run scripts/changelog
+          file=src/Dex_Client/main_NewDex/Data/Changelog.lua
+          if git diff --quiet -- "$file"; then
+            echo "What's New is up to date."
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add "$file"
+            git commit -m "Update What's New from the changelog [skip ci]"
+            git push
+          else
+            echo "::notice file=docs/Changelog.md::What's New will be updated from the changelog when this reaches main."
+          fi
 
       - name: Test
         run: |

@@ -1,5 +1,5 @@
--- Made from docs/Changelog.md by scripts/ChangelogData.luau: run `lune run scripts/changelog` after
--- changing the changelog. What's New shows it, newest release first.
+-- Made from docs/Changelog.md by scripts/ChangelogData.luau: edit the changelog, not this. CI updates it
+-- on main, or run `lune run scripts/changelog`. What's New shows it, newest release first.
 
 return {
 	{

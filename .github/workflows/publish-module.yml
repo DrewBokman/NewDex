@@ -39,6 +39,7 @@ jobs:
 
       - name: Build
         run: |
+          lune run scripts/changelog # What's New, from the changelog as it is at this tag
           rojo build -o NewDexModule.rbxm module.project.json
           rojo build -o Server-NewDex.rbxm adonis.project.json
 

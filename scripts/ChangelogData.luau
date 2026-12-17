@@ -1,8 +1,8 @@
 --[[
 	Turns docs/Changelog.md into the data Dex's What's New window shows, src/.../Data/Changelog.lua.
 
-	  lune run scripts/changelog       writes it
-	  tests/Changelog.spec.luau        fails when it's out of date
+	  lune run scripts/changelog       writes it, to see a change in Studio before pushing
+	  CI                               writes and commits it on main when the changelog changed
 
 	Each release is { Version, Date, Sections = { { Title?, Blocks = { { Title?, Text, Bullet } } } } }.
 	A bullet's "**Title.**" becomes its Title. Text before the first ### heading goes in a section with no
@@ -87,8 +87,8 @@ end
 --- The Lua module for the releases in markdown
 function Changelog.render(markdown: string): string
 	local out = {
-		"-- Made from docs/Changelog.md by scripts/ChangelogData.luau: run `lune run scripts/changelog` after",
-		"-- changing the changelog. What's New shows it, newest release first.",
+		"-- Made from docs/Changelog.md by scripts/ChangelogData.luau: edit the changelog, not this. CI updates it",
+		"-- on main, or run `lune run scripts/changelog`. What's New shows it, newest release first.",
 		"",
 		"return {",
 	}
