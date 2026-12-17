@@ -16,7 +16,7 @@
 
 local Players = game:GetService("Players")
 
-local VERSION = "NewDex 1.1.1"
+local VERSION = "NewDex 1.5.0"
 
 local AboutApp = require(script.Apps.About)
 local ClientAccess = require(script.Stores.ClientAccess)
