@@ -32,7 +32,6 @@ end
 	Runs the plugin. options:
 	- Source: changes to the plugin's source, as { [old] = new }
 	- Asset: what require(ModuleId) does: "fail", or nil to give the published loader
-	- Release: the tag of the latest GitHub release, or nil if HTTP requests are off
 ]]
 local function run(options)
 	options = options or {}
@@ -161,19 +160,7 @@ local function run(options)
 			end,
 			game = {
 				GetService = function(_, name)
-					if name == "HttpService" then
-						return {
-							GetAsync = function()
-								if not options.Release then
-									error("Http requests are not enabled")
-								end
-								return options.Release
-							end,
-							JSONDecode = function(_, body)
-								return { tag_name = body }
-							end,
-						}
-					end
+					assert(name ~= "HttpService", "the plugin makes no HTTP requests")
 					return {
 						FindFirstChild = function()
 							return nil
@@ -184,7 +171,6 @@ local function run(options)
 		},
 	})()
 	plugin(Vargs, function() end)
-	task.wait() -- The update check runs in its own thread
 	return world
 end
 
@@ -337,14 +323,10 @@ do
 	assert(lastCall(world, "Give")[2] == head, "GiveDexToPlayer gives Dex")
 end
 
--- A newer release is logged, a current one isn't, and HTTP being off is fine
+-- It doesn't ask GitHub for releases
 do
-	local newer = run({ Release = "v1.2.0" })
-	assert(hasLog(newer, "Script", "NewDex 1.2.0 is out"), "a newer release is logged")
-	local current = run({ Release = "v1.1.0" })
-	assert(not hasLog(current, "Script", "is out"), "the current one isn't")
-	local offline = run()
-	assert(not hasLog(offline, "Errors", "."), "no HTTP isn't an error")
+	local world = run()
+	assert(not hasLog(world, "Script", "is out"), "no update check")
 end
 
 print("AdonisPlugin: ok")

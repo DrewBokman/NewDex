@@ -32,7 +32,8 @@ local function nativeAvailable(): boolean
 	return ok and type(compiled) == "function"
 end
 
---- context: Config (the whole config), Permissions, Actions (to add to) and Lumen (the module).
+--- context: Config (the whole config), Permissions, Actions (to add to), Lumen (the module) and
+--- Printed (Core.Printed, optional).
 function CodeExecution.install(context)
 	local config, permissions, actions = context.Config, context.Permissions, context.Actions
 	-- ServerCompiler, LogToOutput and LogSource (see log)
@@ -48,11 +49,17 @@ function CodeExecution.install(context)
 	end
 
 	local Lumen = context.Lumen
+	local Printed = context.Printed
 
 	--- The globals code runs with: the usual ones, and owner, the player who ran it
 	local function makeEnv(player: Player)
 		local globals = getfenv(0)
-		return setmetatable({ owner = player }, {
+		local env = { owner = player }
+		-- Instances print as their paths, which the console links to
+		if Printed then
+			Printed.install(env)
+		end
+		return setmetatable(env, {
 			__index = function(_, name)
 				if name ~= "script" then
 					return globals[name]

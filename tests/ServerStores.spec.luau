@@ -268,6 +268,17 @@ do
 	assert(string.find(Logs.read({ Dropped = 1 })[1].message, "1 message was", 1, true), "one dropped message")
 	assert(#Logs.read("nonsense") == 0, "anything else is ignored")
 
+	-- Links to printed instances are split by line, with positions in their line
+	local byLine = Logs.splitLinks("a Part\nb Workspace.Other", {
+		{ Start = 3, Finish = 6, Token = 1 },
+		{ Start = 10, Finish = 24, Token = 2 },
+		{ Start = 5, Finish = 9, Token = 3 }, -- Across the line break, so left out
+		{ Start = "3", Finish = 4 }, -- Broken
+	})
+	assert(byLine[1] and #byLine[1] == 1 and byLine[1][1].Start == 3 and byLine[1][1].Finish == 6, "the first line's link")
+	assert(byLine[2] and byLine[2][1].Start == 3 and byLine[2][1].Finish == 17 and byLine[2][1].Token == 2, "the second line's, from its start")
+	assert(next(Logs.splitLinks("x", "nonsense" :: any)) == nil, "anything else has none")
+
 	local scope = Scope.new()
 	local logs = Logs.new(scope)
 	waitFor(function()

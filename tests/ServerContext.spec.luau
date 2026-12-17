@@ -29,6 +29,7 @@ end
 local SUPERCLASSES = {
 	Script = { "BaseScript" },
 	Model = { "PVInstance" },
+	Part = { "BasePart", "PVInstance" },
 	Player = {},
 }
 
@@ -94,6 +95,20 @@ function methods:FindFirstChildWhichIsA(className)
 		end
 	end
 	return nil
+end
+function methods:FindFirstChild(name)
+	for _, child in fields[self].Children do
+		if fields[child].Name == name then
+			return child
+		end
+	end
+	return nil
+end
+function methods:GetPivot()
+	return fields[self].CFrame or fields[self].Pivot
+end
+function methods:PivotTo(cframe)
+	fields[self].Pivot = cframe
 end
 function methods:IsA(className)
 	local own = fields[self].ClassName
@@ -274,9 +289,13 @@ local modelHolder = new("Model", "GroupWithDex", workspace)
 local fakePlayer = new("Player", "Someone", game)
 local holders = { [holder] = true, [modelHolder] = true }
 
+local roblox = require("@lune/roblox")
+local Vector3, CFrame = roblox.Vector3, roblox.CFrame
 local Actions = Helpers.load("src/Server/Actions.luau", {
 	game = game,
 	typeof = mockTypeof,
+	Vector3 = Vector3,
+	CFrame = CFrame,
 	Instance = {
 		new = function(className)
 			return new(className)
@@ -357,5 +376,35 @@ assert(#found.Results == 500 and found.Truncated == true, "500 matches are sent,
 local fewer = request("search", "needle1")
 assert(#fewer.Results == 111 and fewer.Truncated == false, `all the matches are sent ({#fewer.Results})`)
 haystack:Destroy()
+
+-- Teleport: the server moves the player's character on top of the target, still facing the same way
+do
+	local tower = new("Part", "Tower", workspace)
+	tower.CFrame = CFrame.new(0, 10, 0)
+	tower.Size = Vector3.new(4, 20, 4)
+	local character = new("Model", "Character", workspace)
+	local root = new("Part", "HumanoidRootPart", character)
+	root.CFrame = CFrame.new(50, 0, 50) * CFrame.Angles(0, math.rad(90), 0)
+	local mover = { Name = "Mover", UserId = 5, Parent = {}, Character = nil }
+
+	local ok, problem = pcall(actions.teleport, session, { tower }, mover)
+	assert(not ok and string.find(tostring(problem), "hasn't spawned", 1, true), "no character, no teleport")
+
+	mover.Character = character
+	assert(actions.teleport(session, { tower, Vector3.new(0, 2, 0) }, mover) == true, "teleports")
+	local landed = character:GetPivot()
+	-- The top is at 20, then 3 studs and the offset of 2
+	assert(math.abs(landed.Position.Y - 25) < 1e-4 and math.abs(landed.Position.X) < 1e-4, `on top ({landed.Position})`)
+	assert(landed.LookVector:Dot(root.CFrame.LookVector) > 0.999, "facing the same way")
+
+	actions.teleport(session, { tower, Vector3.new(0, 1e9, 0) }, mover)
+	assert(math.abs(character:GetPivot().Position.Y - 23) < 1e-4, "an offset too far is ignored")
+	ok = pcall(actions.teleport, session, { workspace }, mover)
+	assert(not ok, "Workspace has no top")
+	ok = pcall(actions.teleport, session, { "Tower" }, mover)
+	assert(not ok, "only instances")
+	character:Destroy()
+	tower:Destroy()
+end
 
 print("ServerContext: ok")

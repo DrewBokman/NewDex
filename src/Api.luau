@@ -43,6 +43,8 @@ local PROTECTED = "Dex's own instances can't be changed or copied."
 
 local template = root:WaitForChild("Dex_Client")
 local extensions = template.main_NewDex.Extensions
+local Printed = require(template.main_NewDex.Core.Printed)
+ServerContext.findPrinted = Printed.byToken
 
 local Api = {}
 
@@ -165,6 +167,7 @@ if Api.Permissions:IsEnabled("CodeExecution") then
 		Permissions = Api.Permissions,
 		Actions = Api.Actions,
 		Lumen = require(extensions.CodeExecution.Lumen),
+		Printed = Printed,
 	})
 end
 
@@ -298,6 +301,21 @@ function Api.Give(player: Player): boolean
 		end
 	end
 	gui:SetAttribute(SESSION_ATTRIBUTE, session.Id)
+	-- Sounds from Config, which the client reads from these attributes (see Theme/Sounds)
+	local sounds = Config.Sounds
+	if type(sounds) == "table" then
+		if sounds.Enabled == false then
+			gui:SetAttribute("Sounds", false)
+		end
+		if type(sounds.Volume) == "number" then
+			gui:SetAttribute("SoundVolume", sounds.Volume)
+		end
+		for name, id in if type(sounds.Custom) == "table" then sounds.Custom else {} do
+			if type(name) == "string" and (type(id) == "string" or type(id) == "number") then
+				gui:SetAttribute(`Sound{name}`, id)
+			end
+		end
+	end
 	main.Enabled = true
 	session.Gui = gui
 	givenGuis[gui] = true
@@ -429,6 +447,11 @@ end
 
 LogService.MessageOut:Connect(function(message, messageType)
 	local entry = { message = shorten(message), messageType = messageType, timestamp = os.time() }
+	-- Instances printed by code run with Dex, which the console links to
+	local links = Printed.take(message)
+	if links then
+		entry.links = Printed.toWire(links, MAX_LOG_LENGTH)
+	end
 	table.insert(logHistory, entry)
 	if #logHistory > MAX_LOG_HISTORY then
 		table.remove(logHistory, 1)

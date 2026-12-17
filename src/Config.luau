@@ -10,7 +10,8 @@
 ]]
 
 return {
-	-- Ranks by user id, for example [123456789] = 3
+	-- Ranks by user id or username, for example [123456789] = 3 or ["Builderman"] = 2. Usernames
+	-- ignore case. A user id keeps working when the player changes their name; a username doesn't.
 	Users = {},
 
 	-- Ranks by group role: { GroupId = 123, MinRank = 250, Rank = 3 } gives rank 3 to members of
@@ -62,6 +63,17 @@ return {
 		LogSource = false,
 	},
 
+	Sounds = {
+		-- false mutes every Dex sound for everyone. Players can also turn them off in Dex's Settings.
+		Enabled = true,
+		-- Scales every sound's volume: 0.5 is half as loud, 1 as they are.
+		Volume = 1,
+		-- Your own sounds in place of Dex's, by name: a sound id, such as Click = "rbxassetid://123" or
+		-- Click = 123, or "" to mute that one. The names are Click, Toggle, Select (Explorer rows), Open, Close, Snap, Success,
+		-- Error, Ready, and GoodbyeOpen, GoodbyeType, GoodbyeBye and GoodbyeClose for the goodbye as
+		-- Dex unloads. By default Dex uses Roblox's own UI sounds, which play in any game.
+		Custom = {},
+	},
 	RemoteSpy = {
 		-- Remotes whose names are in this list are never shown.
 		IgnoredNames = {},

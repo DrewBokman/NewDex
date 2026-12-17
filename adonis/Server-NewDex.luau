@@ -41,27 +41,10 @@ local SETTINGS = {
 		Features = { Dex = 1, RemoteSpy = 2, CodeExecution = 3 },
 		CodeExecution = { LogToOutput = true, LogSource = false },
 	},
-
-	-- Write a line to Adonis's script logs when a newer NewDex release is out than this server
-	-- runs. Needs HTTP requests to be allowed.
-	CheckForUpdates = true,
 }
 
-local RELEASES_URL = "https://api.github.com/repos/DrewBokman/NewDex/releases/latest"
 local DEX_ALIASES = { "dex", "dexexplorer", "newdex", "dexnew", "dexnewexplorer" }
 local MAX_LOGGED_SOURCE = 1000 -- Characters of code kept in Adonis's logs
-
---- Whether version a ("1.2.0") is newer than version b
-local function isNewer(a: string, b: string): boolean
-	local partsA, partsB = string.split(a, "."), string.split(b, ".")
-	for index = 1, math.max(#partsA, #partsB) do
-		local x, y = tonumber(partsA[index]) or 0, tonumber(partsB[index]) or 0
-		if x ~= y then
-			return x > y
-		end
-	end
-	return false
-end
 
 return function(Vargs, GetEnv)
 	local server, service = Vargs.Server, Vargs.Service
@@ -248,22 +231,4 @@ return function(Vargs, GetEnv)
 		}),
 		MakeEvent = function() end, -- NewDex makes its remotes when it loads
 	}
-
-	if SETTINGS.CheckForUpdates then
-		task.spawn(function()
-			local HttpService = game:GetService("HttpService")
-			local ok, body = pcall(HttpService.GetAsync, HttpService, RELEASES_URL)
-			if not ok then
-				return -- HTTP requests are off, or GitHub couldn't be reached
-			end
-			local decoded, release = pcall(HttpService.JSONDecode, HttpService, body)
-			local latest = decoded and type(release) == "table" and string.match(tostring(release.tag_name), "^v?([%d%.]+)$")
-			if latest and isNewer(latest, NewDex.Version) then
-				local how = if SETTINGS.ModuleId > 0
-					then "New servers load it once the published module is updated."
-					else "Update the Server-NewDex plugin, or set its ModuleId, to get it."
-				log("Script", `NewDex {latest} is out, this server runs {NewDex.Version}. {how}`)
-			end
-		end)
-	end
 end

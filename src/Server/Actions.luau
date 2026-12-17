@@ -47,6 +47,28 @@ end
 	- HoldsDex(instance): boolean, optional. True when the instance contains NewDex's own
 	  instances, so it can't be removed, moved or copied.
 ]]
+local TELEPORT_HEIGHT = 3 -- Studs from the top of the target to the character's root part, as on the client
+local MAX_TELEPORT_OFFSET = 10000
+
+--- The middle of the top of a part or model, as Instances.topOf on the client works it out
+local function topOf(instance: PVInstance): Vector3
+	local cframe, size = instance:GetPivot(), Vector3.zero
+	if instance:IsA("BasePart") then
+		cframe, size = instance.CFrame, instance.Size
+	elseif instance:IsA("Model") then
+		local ok, box, boxSize = pcall(function()
+			return instance:GetBoundingBox()
+		end)
+		if ok then
+			cframe, size = box, boxSize
+		end
+	end
+	local height = math.abs(cframe.RightVector.Y) * size.X
+		+ math.abs(cframe.UpVector.Y) * size.Y
+		+ math.abs(cframe.LookVector.Y) * size.Z
+	return cframe.Position + Vector3.new(0, height / 2, 0)
+end
+
 function Actions.new(context)
 	local permissions, serverContext = context.Permissions, context.ServerContext
 
@@ -67,6 +89,28 @@ function Actions.new(context)
 	end
 
 	return {
+		--[[
+			Moves the player's own character on top of a part or model, still facing the way it did.
+			args: the target and the offset from the Explorer's settings. With Server Authority, only the
+			server can move characters, so Dex teleports from here then.
+		]]
+		teleport = function(_session, args, player: Player)
+			local target = assertInstance(args[1], "The target")
+			assert(
+				target:IsA("PVInstance") and not target:IsA("WorldRoot") and not target:IsA("Terrain"),
+				"Select a part or model to teleport to."
+			)
+			local offset = if typeof(args[2]) == "Vector3" then args[2] else Vector3.zero
+			if offset.Magnitude ~= offset.Magnitude or offset.Magnitude > MAX_TELEPORT_OFFSET then
+				offset = Vector3.zero -- Not a number, or too far
+			end
+			local character = player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			assert(root and root:IsA("BasePart"), "Your character hasn't spawned.")
+			local position = topOf(target :: PVInstance) + Vector3.new(0, TELEPORT_HEIGHT, 0) + offset
+			character:PivotTo(CFrame.new(position) * root.CFrame.Rotation)
+			return true
+		end,
 		destroy = function(_session, args, player: Player)
 			local target = assertInstance(args[1], "The target")
 			if target:IsA("Player") then

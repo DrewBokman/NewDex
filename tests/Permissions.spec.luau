@@ -30,6 +30,11 @@ local permissions = Permissions.new({ Users = { [10] = 2 }, OwnerRank = 3, Studi
 assert(permissions:Compute(player(10)) == 2, "listed user")
 assert(permissions:Compute(player(1)) == 3, "owner")
 assert(permissions:Compute(player(99)) == nil, "nobody else has a rank")
+-- Usernames, in any case, next to user ids
+local named = Permissions.new({ Users = { player10 = 1, PLAYER11 = 2, [11] = 1, Other = 3 }, Features = FEATURES }, LIVE_USER_GAME)
+assert(named:Compute(player(10)) == 1, "a username gives its rank")
+assert(named:Compute(player(11)) == 2, "in any case, and the higher of name and id wins")
+assert(named:Compute(player(12)) == nil, "other names don't match")
 local studio = Permissions.new({ StudioRank = 1, Features = FEATURES }, { IsStudio = true, CreatorType = "User", CreatorId = 1 })
 assert(studio:Compute(player(99)) == 1, "everyone in Studio")
 

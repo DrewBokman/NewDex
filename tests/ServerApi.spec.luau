@@ -220,6 +220,8 @@ local spyExtension = new("ModuleScript", "RemoteSpy", extensionFolder)
 local formatModule = new("ModuleScript", "Format", spyExtension)
 local codeExtension = new("ModuleScript", "CodeExecution", extensionFolder)
 local lumenModule = new("ModuleScript", "Lumen", codeExtension)
+local coreFolder = new("Folder", "Core", main)
+local printedModule = new("ModuleScript", "Printed", coreFolder)
 
 local config = {
 	Users = { [10] = 1, [20] = 2, [30] = 3, [40] = 1, [50] = 2, [60] = 1, [70] = 3 },
@@ -266,6 +268,8 @@ local function fakeRequire(module)
 			}
 		elseif module == formatModule or module == lumenModule then
 			loaded[module] = {}
+		elseif module == printedModule then
+			loaded[module] = Helpers.load("src/Dex_Client/main_NewDex/Core/Printed.lua", { typeof = mockTypeof })
 		elseif module == modules.ServerContext then
 			loaded[module] = Helpers.load("src/Server/ServerContext.luau", {
 				game = game,

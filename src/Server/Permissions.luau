@@ -24,6 +24,22 @@ function Permissions.new(config, place: Place)
 	}, Permissions)
 end
 
+--- The rank Users gives a player: by user id, or by username in any case, such as
+--- { [123456789] = 3, ["Builderman"] = 2 }. A username only matches while the player has it.
+local function userRank(users, player): number?
+	if type(users) ~= "table" then
+		return nil
+	end
+	local rank = users[player.UserId]
+	local name = string.lower(player.Name)
+	for key, value in users do
+		if type(key) == "string" and string.lower(key) == name and type(value) == "number" then
+			rank = if type(rank) == "number" then math.max(rank, value) else value
+		end
+	end
+	return rank
+end
+
 local function higher(current: number?, candidate: any): number?
 	if type(candidate) ~= "number" then
 		return current
@@ -56,7 +72,7 @@ end
 --- Yields for group lookups. Works out the rank the config gives a player.
 function Permissions:Compute(player): number?
 	local config, place = self._config, self._place
-	local rank = higher(nil, config.Users and config.Users[player.UserId])
+	local rank = higher(nil, userRank(config.Users, player))
 
 	if place.IsStudio then
 		rank = higher(rank, config.StudioRank)

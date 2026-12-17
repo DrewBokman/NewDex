@@ -16,6 +16,8 @@ local IDLE_TIME = 15 -- Stop watching after this many seconds without a request
 local ServerContext = {}
 
 local sessions = {}
+-- Finds an instance printed by code run with Dex from its link's number. Set by the Api.
+ServerContext.findPrinted = nil :: ((any) -> Instance?)?
 local nextId = 1 -- Never reused, old ids could point to the wrong instance
 
 local function getSession(player: Player)
@@ -317,6 +319,14 @@ end
 -- For selecting a client instance in the server view
 function Requests.locate(session, instance)
 	assert(typeof(instance) == "Instance" and instance:IsDescendantOf(game), "This instance isn't on the server.")
+	return describeChain(session, instance)
+end
+
+--- An instance that code run with Dex printed, by its link's number
+function Requests.locatePrinted(session, token)
+	local find = ServerContext.findPrinted
+	local instance = assert(find and find(token), "This instance doesn't exist anymore.")
+	assert(instance:IsDescendantOf(game), "This instance isn't in the game anymore.")
 	return describeChain(session, instance)
 end
 
