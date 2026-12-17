@@ -163,6 +163,7 @@ return function(scope, console, context, openEditor)
 	end))
 
 	Label(scope, {
+		Name = "Problem",
 		Font = Enum.Font.Code,
 		Position = UDim2.new(0, 12, 1, -BAR - PROBLEM + 2),
 		Size = UDim2.new(1, -24, 0, PROBLEM - 2),
@@ -218,6 +219,7 @@ return function(scope, console, context, openEditor)
 			openEditor(pasted)
 		end,
 		Props = {
+			Name = "CommandBar",
 			Position = UDim2.new(0, 8, 1, -BAR + 6),
 			Size = UDim2.new(1, -16, 0, BAR - 12),
 			Parent = content,

@@ -5,7 +5,7 @@ local Helpers = require("./Helpers")
 
 local Layout = Helpers.load("src/Dex_Client/main_NewDex/Extensions/CodeExecution/ScriptEditor/Layout.luau")
 
-local ORDER = { "Scripts", "Title", "Save", "SaveAs", "Rename", "Delete", "More", "Switch", "Run" }
+local ORDER = { "Scripts", "Title", "Save", "SaveAs", "Rename", "Delete", "More", "Beautify", "Minify", "Switch", "Run" }
 
 -- The width the toolbar has in content of this width
 local function toolbarWidth(width: number, layout): number
@@ -38,6 +38,8 @@ local function check(width: number, height: number, hasSwitch: boolean)
 	assert((places.Switch ~= nil) == hasSwitch, `the switch is only shown when there is one at {where}`)
 	assert((places.Scripts ~= nil) == not layout.SideBySide, `the Scripts button opens the list over the code at {where}`)
 	assert((places.More ~= nil) == (places.SaveAs == nil), `Save as is a button or in the menu at {where}`)
+	assert((places.Beautify ~= nil) == (places.Minify ~= nil), `Beautify and Minify go together at {where}`)
+	assert(places.Beautify or places.More, `Beautify is a button or in the menu at {where}`)
 	assert((places.SaveAs ~= nil) == (places.Rename ~= nil) and (places.Rename ~= nil) == (places.Delete ~= nil), where)
 	assert(layout.SideBySide == (width >= Layout.SIDE_BY_SIDE), `the list is beside wide code only at {where}`)
 	assert(
@@ -149,6 +151,23 @@ do
 	-- Always on the screen, even when it's larger than the screen
 	x, y = Layout.beside({ X = 0, Y = 0, Width = 600, Height = 300 }, 720, 420, 667, 375)
 	assert(x == 0 and y == 0, "on a small screen")
+end
+
+-- The saved scripts list beside the code can be hidden, which gives the code its room and puts the Scripts
+-- button back, and resized, within limits
+do
+	local shown = Layout.arrange(900, 500, false)
+	local hidden = Layout.arrange(900, 500, false, { Hidden = true })
+	assert(shown.SideBySide and shown.Wide and shown.MainX == Layout.SIDEBAR, "beside the code at first")
+	assert(not hidden.SideBySide and hidden.Wide and hidden.MainX == 0, "hidden, the code starts at the edge")
+	assert(hidden.Places.Scripts ~= nil and shown.Places.Scripts == nil, "the Scripts button shows it again")
+
+	local resized = Layout.arrange(900, 500, false, { Width = 260 })
+	assert(resized.SidebarWidth == 260 and resized.MainX == 260, "resized")
+	assert(Layout.arrange(900, 500, false, { Width = 20 }).SidebarWidth == Layout.MIN_SIDEBAR, "not too narrow")
+	local widest = Layout.arrange(900, 500, false, { Width = 2000 })
+	assert(widest.SidebarWidth == 900 - Layout.MIN_MAIN, "the code keeps its room")
+	assert(Layout.arrange(500, 500, false, { Width = 260 }).SidebarWidth == Layout.OVERLAY_SIDEBAR, "over the code, the usual width")
 end
 
 print("Script editor layout checks passed")

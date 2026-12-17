@@ -7,7 +7,9 @@
 ]]
 
 local Layout = {
-	SIDEBAR = 180, -- The saved scripts list beside the code
+	SIDEBAR = 180, -- The saved scripts list beside the code, until it's resized
+	MIN_SIDEBAR = 140, -- The narrowest it's resized to
+	MIN_MAIN = 360, -- The code keeps this width when the list beside it is resized
 	OVERLAY_SIDEBAR = 220, -- The saved scripts list when it opens over the code
 	OVERLAY_INSET = 4, -- Between that list and the left and bottom edges
 	SIDE_BY_SIDE = 600, -- Narrowest content that has the list beside the code
@@ -26,9 +28,32 @@ local Layout = {
 }
 
 -- Width of each toolbar item. The Title takes what the others leave.
-local WIDTHS = { Scripts = 60, Save = 44, SaveAs = 56, Rename = 56, Delete = 50, More = 24, Switch = 120, Run = 64 }
+local WIDTHS = {
+	Scripts = 60,
+	Save = 44,
+	SaveAs = 56,
+	Rename = 56,
+	Delete = 50,
+	More = 24,
+	Beautify = 64,
+	Minify = 52,
+	Switch = 120,
+	Run = 64,
+}
 -- Items of a group are closer to each other than to other groups
-local GROUPS = { Scripts = 1, Title = 2, Save = 3, SaveAs = 3, Rename = 3, Delete = 3, More = 3, Switch = 4, Run = 5 }
+local GROUPS = {
+	Scripts = 1,
+	Title = 2,
+	Save = 3,
+	SaveAs = 3,
+	Rename = 3,
+	Delete = 3,
+	More = 3,
+	Beautify = 4,
+	Minify = 4,
+	Switch = 5,
+	Run = 6,
+}
 local ITEM_GAP, GROUP_GAP = 4, 6
 
 export type Place = { X: number, Y: number, Width: number }
@@ -83,28 +108,36 @@ end
 
 --[[
 	The layout for content of the given size. hasSwitch is whether there's a Client and Server switch.
+	sidebar is optional: its Width is how wide the list beside the code was resized to, and Hidden is
+	whether it was hidden from beside the code.
 	Returns:
-	- SideBySide: whether the saved scripts list is beside the code. If not, the Scripts button opens it
-	  over the code.
+	- Wide: whether there's room for the saved scripts list beside the code.
+	- SideBySide: whether the saved scripts list is beside the code: there's room, and it isn't hidden. If
+	  not, the Scripts button shows it again, or opens it over the code.
 	- SidebarWidth: the list's width (over the code, it leaves OVERLAY_INSET on both sides), MainX: where
 	  the toolbar, code and problems start.
 	- Places: a Place in the toolbar for each item shown (Scripts, Title, Save, SaveAs, Rename, Delete,
-	  More, Switch and Run), from the toolbar's top left. Items that aren't shown have none: More holds
-	  Save as, Rename and Delete when they don't fit.
+	  More, Beautify, Minify, Switch and Run), from the toolbar's top left. Items that aren't shown have
+	  none: More holds Save as, Rename and Delete when they don't fit, and Beautify and Minify too in
+	  narrower editors.
 	- ToolbarHeight: the height of the toolbar's rows.
 	- CodeTop and CodeHeight: where the code is, from the top of the content.
 	- Problems: the height of the problems list, 0 when it's hidden.
 ]]
-function Layout.arrange(width: number, height: number, hasSwitch: boolean)
-	local sideBySide = width >= Layout.SIDE_BY_SIDE
-	local mainX = if sideBySide then Layout.SIDEBAR else 0
+function Layout.arrange(width: number, height: number, hasSwitch: boolean, sidebar: { Width: number?, Hidden: boolean? }?)
+	local wide = width >= Layout.SIDE_BY_SIDE
+	local sideBySide = wide and not (sidebar and sidebar.Hidden)
+	local besideWidth = Layout.sidebarWidth(width, sidebar and sidebar.Width)
+	local mainX = if sideBySide then besideWidth else 0
 	local toolbarWidth = math.max(0, width - mainX - 2 * Layout.PADDING)
 
 	local lead = if sideBySide then {} else { "Scripts" }
 	local switch = if hasSwitch then { "Switch" } else {}
 	-- Each attempt is a list of rows. The first that leaves the name enough room is used, or else the last.
+	local format = { "Beautify", "Minify" }
 	local attempts = {
-		{ join(lead, { "Title", "Save", "SaveAs", "Rename", "Delete" }, switch, { "Run" }) },
+		{ join(lead, { "Title", "Save", "SaveAs", "Rename", "Delete" }, format, switch, { "Run" }) },
+		{ join(lead, { "Title", "Save", "More" }, format, switch, { "Run" }) },
 		{ join(lead, { "Title", "Save", "More" }, switch, { "Run" }) },
 		if hasSwitch
 			then { join(lead, { "Title", "Save", "More" }), { "Switch", "Run" } }
@@ -138,9 +171,10 @@ function Layout.arrange(width: number, height: number, hasSwitch: boolean)
 		else 0
 
 	return {
+		Wide = wide,
 		SideBySide = sideBySide,
 		SidebarWidth = if sideBySide
-			then Layout.SIDEBAR
+			then besideWidth
 			else math.max(0, math.min(Layout.OVERLAY_SIDEBAR, width - 2 * Layout.OVERLAY_INSET)),
 		MainX = mainX,
 		Places = places,
@@ -149,6 +183,12 @@ function Layout.arrange(width: number, height: number, hasSwitch: boolean)
 		CodeHeight = math.max(0, codeHeight(problems)),
 		Problems = problems,
 	}
+end
+
+--- How wide the saved scripts list beside the code is in content width wide, resized to wanted (or not, nil)
+function Layout.sidebarWidth(width: number, wanted: number?): number
+	local most = math.max(Layout.MIN_SIDEBAR, width - Layout.MIN_MAIN)
+	return math.floor(math.clamp(wanted or Layout.SIDEBAR, Layout.MIN_SIDEBAR, most))
 end
 
 --- How much of two areas overlap, in square pixels

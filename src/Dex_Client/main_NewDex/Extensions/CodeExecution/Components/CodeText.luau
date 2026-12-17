@@ -89,6 +89,100 @@ function CodeText.indentAfter(line: string): string
 	return indentation
 end
 
+--- The brackets and quotes the editor closes, by what opens them
+CodeText.PAIRS = { ["("] = ")", ["["] = "]", ["{"] = "}", ['"'] = '"', ["'"] = "'", ["`"] = "`" }
+
+-- Openers and closers of blocks: while and for count by their do, and if by itself, as then and
+-- elseif don't open another
+local BLOCK_DEPTH = { ["function"] = 1, ["if"] = 1, ["do"] = 1, ["repeat"] = 1, ["end"] = -1, ["until"] = -1 }
+
+--[[
+	What closes the block the line before position opens, when code has fewer closers than openers:
+	"end" after then, do or function(...), "until" after repeat, or nil. tokens are Lexer tokens of
+	source; else and elseif lines continue a block, so they get nothing.
+]]
+function CodeText.blockCloser(source: string, position: number, tokens): string?
+	local _, _, lineStart = CodeText.locate(source, position)
+	local line = string.sub(source, lineStart, position - 1)
+	local closer
+	if string.find(line, "^%s*repeat%s*$") or string.find(line, "[^%w_]repeat%s*$") then
+		closer = "until"
+	elseif string.find(line, "^%s*else%s*$") or string.find(line, "^%s*elseif[^%w_]") then
+		return nil
+	elseif
+		string.find(line, "[^%w_]then%s*$")
+		or string.find(line, "[^%w_]do%s*$")
+		or string.find(line, "^%s*do%s*$")
+		or string.find(line, "function%s*[%w_%.:]*%s*%b()%s*$")
+	then
+		closer = "end"
+	else
+		return nil
+	end
+	return if CodeText.blockDepth(tokens) > 0 then closer else nil
+end
+
+--- How many more blocks code opens than it closes, from its Lexer tokens
+function CodeText.blockDepth(tokens): number
+	local depth = 0
+	for _, token in tokens do
+		if token.Kind == "Keyword" then
+			depth += BLOCK_DEPTH[token.Text] or 0
+		end
+	end
+	return depth
+end
+
+--[[
+	The word a line that starts a block is missing at its end: "do" for for and while, "then" for if
+	and elseif, or nil when it has it or isn't one. The line's brackets have to be closed, so a header
+	still being typed, such as for i in pairs(, gets nothing.
+]]
+function CodeText.missingHeaderWord(line: string): string?
+	local word
+	if string.find(line, "^%s*for[%s%(]") or string.find(line, "^%s*while[%s%(]") then
+		word = "do"
+	elseif string.find(line, "^%s*if[%s%(]") or string.find(line, "^%s*elseif[%s%(]") then
+		word = "then"
+	else
+		return nil
+	end
+	if string.find(line, "[^%w_]" .. word .. "%s*$") or string.find(line, "[^%w_]" .. word .. "[^%w_]") then
+		return nil
+	end
+	local depth = 0
+	for character in string.gmatch(string.gsub(line, "%b\"\"", ""), "[%(%)%[%]{}]") do
+		depth += if string.find(character, "[%(%[{]") then 1 else -1
+		if depth < 0 then
+			return nil
+		end
+	end
+	return if depth == 0 then word else nil
+end
+
+--[[
+	Whether typing opener at position should add its closer after it: brackets close before blank
+	space, the end of the line or another closer, and quotes also only after something that isn't a
+	word, so isn't's apostrophe stays alone. source is the text before the opener was typed.
+]]
+function CodeText.shouldClose(source: string, position: number, opener: string): boolean
+	local after = string.sub(source, position, position)
+	if after ~= "" and not string.find(after, "[%s%)%]},;]") then
+		return false
+	end
+	if opener == '"' or opener == "'" or opener == "`" then
+		local before = string.sub(source, position - 1, position - 1)
+		if string.find(before, "[%w_\\]") or before == opener then
+			return false
+		end
+		-- Not inside a string on this line: an even number of the quote before
+		local _, _, lineStart = CodeText.locate(source, position)
+		local _, count = string.gsub(string.sub(source, lineStart, position - 1), "%" .. opener, "")
+		return count % 2 == 0
+	end
+	return true
+end
+
 --[[
 	Returns the start of the first line that a selection touches and the end of its last line, which is the line
 	break after it or #source + 1. anchor and cursor are the ends of the selection in either order, and the same
@@ -195,7 +289,7 @@ end
 --[[
 	Saves the text from before an edit, with the caret it had then, and forgets what was undone. edit is
 	{ Kind, At }, so that typing a word or erasing one is a single step: Kind "Type" is a word character typed
-	at At, and "Erase" is one character removed from At. Other edits are steps of their own.
+	at At, and "Erase" is characters removed up to At. Other edits are steps of their own.
 ]]
 function History:Record(text: string, cursor: number, edit: { Kind: string, At: number }?)
 	local last = self._last
@@ -204,7 +298,7 @@ function History:Record(text: string, cursor: number, edit: { Kind: string, At: 
 	if edit and last and edit.Kind == last.Kind then
 		local continues = if edit.Kind == "Type"
 			then edit.At == last.At + 1
-			else edit.At == last.At - 1 or edit.At == last.At
+			else edit.At <= last.At and edit.At >= last.At - 64 -- Held Backspace erases more at a time
 		if continues then
 			return
 		end

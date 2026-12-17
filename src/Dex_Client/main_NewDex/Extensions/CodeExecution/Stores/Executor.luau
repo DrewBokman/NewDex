@@ -1,6 +1,7 @@
 local Dex = script:FindFirstAncestor("main_NewDex")
 
 local Lumen = require(script.Parent.Parent.Lumen)
+local Printed = require(Dex.Core.Printed)
 local Server = require(Dex.Stores.Server)
 
 local LIMIT = 50
@@ -81,7 +82,8 @@ end
 ]]
 function Executor.runBytecode(bytecode: string, onError: ((string) -> ())?): boolean
 	local globals = getfenv(0)
-	local env = setmetatable({}, {
+	-- Instances print as their paths, which the console links to
+	local env = setmetatable(Printed.install({}), {
 		__index = function(_, name)
 			if name ~= "script" then
 				return globals[name]

@@ -20,7 +20,8 @@ local Lexer = load("Lexer")
 load("Globals")
 local Linter = load("Linter")
 local Completion = load("Completion")
-local Highlighter = load("Highlighter")
+-- The highlighter is shared with the Remote Spy, so it lives in Core
+local Highlighter = Helpers.load("src/Dex_Client/main_NewDex/Core/Highlighter.luau")
 
 -- Luau itself accepts the code, so the linter mustn't call it wrong
 local function compiles(source: string): boolean

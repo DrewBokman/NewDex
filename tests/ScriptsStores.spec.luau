@@ -40,7 +40,8 @@ local globals = {
 
 local Lumen = Helpers.load(`{EXTENSION}Lumen.luau`, { getfenv = getfenv, setmetatable = setmetatable })
 local State = Helpers.load(`{ROOT}Core/State.lua`)
-local Dex = { Stores = { Server = Server }, Core = { State = State } }
+local Printed = Helpers.load(`{ROOT}Core/Printed.lua`)
+local Dex = { Stores = { Server = Server }, Core = { Printed = Printed, State = State } }
 local Luau = { Completion = {}, Linter = {} }
 
 --- Loads a module of the extension with the fakes. Requires return what they name.

@@ -9,7 +9,8 @@ local CodeText = require(script.Parent.CodeText)
 local Colors = require(script.Parent.Parent.Colors)
 local CompletionPopup = require(script.Parent.CompletionPopup)
 local Corner = require(Dex.Components.Corner)
-local Highlighter = require(script.Parent.Parent.Luau.Highlighter)
+local Caret = require(Dex.Components.Caret)
+local Highlighter = require(Dex.Core.Highlighter)
 local Input = require(Dex.Core.Input)
 local New = require(Dex.Core.New)
 local State = require(Dex.Core.State)
@@ -19,10 +20,29 @@ local FONT = Enum.Font.Code
 local INDENT = CodeText.INDENT
 local PADDING = 6
 local GUTTER = 46
-local MAX_HIGHLIGHTED = 20000 -- Rich text gets too long for a label after this
+local MAX_HIGHLIGHTED = 20000 -- Rich text gets too long for a label after this: longer code is colored in parts
+local SHOWN_MARGIN = 30 -- Lines colored above and below the ones in view, in long code, so a scroll needn't wait
+local SHOWN_LIMIT = 15000 -- Roblox draws about 16384 characters of a text at most, so a colored part is kept under
+local READ_BEHIND = 200 -- Lines read above those, so a string or comment that started there is colored right
 local MAX_UNDERLINES = 200
+-- Holding Backspace erases faster: by how long it's been held, each repeat erases this many characters,
+-- then whole words
+local HELD_ERASE = { { After = 0.8, Count = 2 }, { After = 1.4, Count = 4 } }
+local HELD_WORDS = 2
 
 local locate = CodeText.locate
+local Lexer = require(script.Parent.Parent.Luau.Lexer)
+
+-- Used when the options give no Settings, such as Dex's ScriptEditor settings
+local DEFAULT_SETTINGS = {
+	SuggestWhileTyping = true,
+	InlineSuggestions = true,
+	AutoEnd = true,
+	AutoCloseBrackets = true,
+	AutoCloseQuotes = true,
+	IndentGuides = true,
+}
+local GUIDE_TRANSPARENCY = 0.82
 
 local function countLines(text: string): number
 	local _, count = string.gsub(text, "\n", "")
@@ -31,7 +51,10 @@ end
 
 --[[
 	options: Text (State), Diagnostics, Complete(text, cursor, explicit), Overlay, TextSize, OnCaret(line, column),
-		OnSave, OnRun, Props
+		OnSave, OnRun, OnAccept(item)?, Settings?, Props
+	Settings is a table read as it's needed (see DEFAULT_SETTINGS), so changes to it apply at once.
+	The selected suggestion shows faded after the caret, and Tab or Enter fills it in. Brackets and quotes
+	close themselves, and Enter after a line that opens a block adds its end.
 	Keys: Tab and Shift+Tab indent and outdent the selected lines, Ctrl+/ comments them, Ctrl+Z undoes and
 	Ctrl+Y or Ctrl+Shift+Z redoes, Ctrl+Space suggests, Ctrl+S saves, and Ctrl+Enter or F5 runs.
 	Returns { Container, Box, GoTo(line, column) }
@@ -40,8 +63,14 @@ return function(scope, options)
 	local text = options.Text
 	local diagnostics = options.Diagnostics or State.value({})
 	local textSize = options.TextSize or State.value(Theme.Text.Body)
+	local settings = options.Settings or DEFAULT_SETTINGS
+	--- Whether a setting is on. One that's missing counts as on.
+	local function on(name: string): boolean
+		return settings[name] ~= false
+	end
 
 	local container = New(scope, "Frame", {
+		Name = "CodeEditor",
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
 		ClipsDescendants = true,
@@ -52,14 +81,16 @@ return function(scope, options)
 	Corner(scope, container, "Medium", "BorderSubtle")
 
 	local gutter = New(scope, "Frame", {
+		Name = "Gutter",
 		BackgroundColor3 = Theme.color("Surface"),
 		BackgroundTransparency = 0,
 		ClipsDescendants = true,
 		Size = UDim2.new(0, GUTTER, 1, 0),
 		Parent = container,
 	})
-	local gutterContent = New(scope, "Frame", { Size = UDim2.new(1, 0, 0, 0), Parent = gutter })
+	local gutterContent = New(scope, "Frame", { Name = "GutterContent", Size = UDim2.new(1, 0, 0, 0), Parent = gutter })
 	local numbers = New(scope, "TextLabel", {
+		Name = "LineNumbers",
 		Font = FONT,
 		Position = UDim2.fromOffset(0, PADDING),
 		Size = UDim2.new(1, -8, 1, 0),
@@ -68,9 +99,10 @@ return function(scope, options)
 		TextYAlignment = Enum.TextYAlignment.Top,
 		Parent = gutterContent,
 	})
-	local markers = New(scope, "Frame", { Size = UDim2.fromScale(1, 1), Parent = gutterContent })
+	local markers = New(scope, "Frame", { Name = "LineMarkers", Size = UDim2.fromScale(1, 1), Parent = gutterContent })
 
 	local scroller = New(scope, "ScrollingFrame", {
+		Name = "Scroller",
 		BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 		Position = UDim2.fromOffset(GUTTER, 0),
 		ScrollBarImageColor3 = Theme.color("Border"),
@@ -82,9 +114,10 @@ return function(scope, options)
 		HorizontalScrollBarInset = Enum.ScrollBarInset.Always,
 		Parent = container,
 	})
-	local content = New(scope, "Frame", { Parent = scroller })
+	local content = New(scope, "Frame", { Name = "Content", Parent = scroller })
 	-- Light's hover color is too close to the field to see, so the line uses the press color there
 	local currentLine = New(scope, "Frame", {
+		Name = "CurrentLine",
 		BackgroundColor3 = State.computed(
 			scope,
 			{ Theme.Mode, Theme.color("Hover"), Theme.color("Press") },
@@ -99,8 +132,11 @@ return function(scope, options)
 		Visible = false,
 		Parent = content,
 	})
-	local underlines = New(scope, "Frame", { Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
+	local guideLayer = New(scope, "Frame", { Name = "GuideLayer", Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
+	local selectionLayer = New(scope, "Frame", { Name = "SelectionLayer", Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
+	local underlines = New(scope, "Frame", { Name = "Underlines", Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
 	local highlighted = New(scope, "TextLabel", {
+		Name = "Highlighted",
 		Font = FONT,
 		Position = UDim2.fromOffset(PADDING, PADDING),
 		RichText = true,
@@ -112,6 +148,7 @@ return function(scope, options)
 		Parent = content,
 	})
 	local box = New(scope, "TextBox", {
+		Name = "Input",
 		Font = FONT,
 		MultiLine = true,
 		Position = UDim2.fromOffset(PADDING, PADDING),
@@ -122,6 +159,7 @@ return function(scope, options)
 		ZIndex = 4,
 		Parent = content,
 	})
+	local caretLayer = New(scope, "Frame", { Name = "CaretLayer", Size = UDim2.fromScale(1, 1), ZIndex = 5, Parent = content })
 	scope:Add(textSize:observe(function(size)
 		numbers.TextSize = size
 		highlighted.TextSize = size
@@ -145,6 +183,30 @@ return function(scope, options)
 		return Vector2.new(PADDING + width, PADDING + (line - 1) * lineHeight)
 	end
 
+	--- One rectangle per selected line that can be seen, from byte from up to byte to
+	local function selectionRects(from: number, to: number)
+		local canvas, window = scroller.CanvasPosition.Y, scroller.AbsoluteWindowSize.Y
+		return Caret.monospaceRects(box.Text, from, to, {
+			CharWidth = charWidth,
+			LineHeight = lineHeight,
+			Origin = Vector2.new(PADDING, PADDING),
+			Top = canvas - lineHeight,
+			Bottom = canvas + window + lineHeight,
+		})
+	end
+	local caret = Caret.new(scope, {
+		Box = box,
+		Below = selectionLayer,
+		Above = caretLayer,
+		CaretAt = function(position: number)
+			return pixelOf(box.Text, position)
+		end,
+		Rects = selectionRects,
+		LineHeight = function()
+			return lineHeight
+		end,
+	})
+
 	local markScope = scope:Child()
 	local function drawDiagnostics()
 		markScope:Clear()
@@ -163,6 +225,7 @@ return function(scope, options)
 			local width = math.max(charWidth, (utf8.len(underlined) or #underlined) * charWidth)
 			local color = Theme.color(Colors.Severity[diagnostic.Severity] or "Info")
 			New(markScope, "Frame", {
+				Name = "Underline",
 				BackgroundColor3 = color,
 				BackgroundTransparency = if diagnostic.Severity == "Info" then 0.5 else 0,
 				Position = UDim2.fromOffset(from.X, from.Y + lineHeight - 2),
@@ -174,6 +237,7 @@ return function(scope, options)
 			if (marked[line] or 0) < rank then
 				marked[line] = rank
 				New(markScope, "Frame", {
+					Name = "LineMarker",
 					BackgroundColor3 = color,
 					Position = UDim2.fromOffset(2, PADDING + (line - 1) * lineHeight + 2),
 					Size = UDim2.fromOffset(3, lineHeight - 4),
@@ -185,6 +249,9 @@ return function(scope, options)
 	end
 	scope:Add(diagnostics:onChange(drawDiagnostics))
 
+	local drawGuides -- Below, once paint's helpers are defined
+	local paint -- Below
+	local shownFrom, shownTo = nil, nil -- The lines of long code that are colored now, or nil
 	local lineCount = 0
 	local function layout()
 		local source = box.Text
@@ -206,21 +273,162 @@ return function(scope, options)
 	end
 	scope:Connect(scroller:GetPropertyChangedSignal("CanvasPosition"), function()
 		gutterContent.Position = UDim2.fromOffset(0, -scroller.CanvasPosition.Y)
+		-- Long code is colored again when the lines in view go past those colored
+		if shownFrom then
+			local canvas, window = scroller.CanvasPosition.Y, scroller.AbsoluteWindowSize.Y
+			local first = math.floor((canvas - PADDING) / lineHeight) + 1
+			local last = math.ceil((canvas + window - PADDING) / lineHeight)
+			if first < shownFrom or last > shownTo then
+				paint()
+			end
+		end
+		drawGuides()
+		-- Only the lines that can be seen are selected
+		if box.SelectionStart > 0 then
+			caret.Draw()
+		end
 	end)
 	scope:Connect(scroller:GetPropertyChangedSignal("AbsoluteWindowSize"), layout)
 
-	local function paint()
+	-- The selected suggestion's rest, shown faded after the caret: { At, Text }
+	local ghost = nil
+
+	--[[
+		Indent guides: a faint line at each level of indentation, through the lines that are indented
+		past it. Blank lines take the indentation of the next line that isn't blank. Only lines in view
+		are drawn, a line for each run of lines.
+	]]
+	local guides = {}
+	drawGuides = function()
+		local shown = 0
 		local source = box.Text
-		if #source > MAX_HIGHLIGHTED then
-			highlighted.Text = ""
-			box.TextTransparency = 0
-			return
+		if on("IndentGuides") then
+			local canvas, window = scroller.CanvasPosition.Y, scroller.AbsoluteWindowSize.Y
+			local first = math.max(1, math.floor((canvas - PADDING) / lineHeight))
+			local last = math.ceil((canvas + window - PADDING) / lineHeight) + 1
+			local levels = {}
+			local lineNumber = 0
+			for line in string.gmatch(source .. "\n", "([^\n]*)\n") do
+				lineNumber += 1
+				if lineNumber > last + 200 then
+					break
+				end
+				levels[lineNumber] = if string.find(line, "%S")
+					then math.floor(#(string.match(line, "^ *") or "") / #INDENT)
+					else false
+			end
+			-- Blank lines: the next line with text, so a block's guide runs through its blank lines
+			local following = 0
+			for index = #levels, 1, -1 do
+				if levels[index] == false then
+					levels[index] = following
+				else
+					following = levels[index]
+				end
+			end
+			local stride = #INDENT * charWidth
+			local open = {} -- level -> first line of its run
+			local function finish(level, from, to)
+				shown += 1
+				local frame = guides[shown]
+				if not frame then
+					frame = New(scope, "Frame", {
+						Name = "IndentGuide",
+						BackgroundColor3 = Theme.color("TextMuted"),
+						BackgroundTransparency = GUIDE_TRANSPARENCY,
+						BorderSizePixel = 0,
+						Parent = guideLayer,
+					})
+					guides[shown] = frame
+				end
+				frame.Position = UDim2.fromOffset(PADDING + (level - 1) * stride, PADDING + (from - 1) * lineHeight)
+				frame.Size = UDim2.fromOffset(1, (to - from + 1) * lineHeight)
+				frame.Visible = true
+			end
+			for index = first, math.min(last, #levels) + 1 do
+				local level = if index <= math.min(last, #levels) then levels[index] else 0
+				for depth, start in open do
+					if depth > level then
+						finish(depth, start, index - 1)
+						open[depth] = nil
+					end
+				end
+				for depth = 1, level do
+					open[depth] = open[depth] or index
+				end
+			end
 		end
+		for index = shown + 1, #guides do
+			guides[index].Visible = false
+		end
+	end
+
+	-- Where each line starts in long code, worked out again when the code changes
+	local startsOf, starts = nil, {}
+	local function lineStarts(source: string)
+		if startsOf ~= source then
+			startsOf = source
+			starts = { 1 }
+			local index = string.find(source, "\n", 1, true)
+			while index do
+				table.insert(starts, index + 1)
+				index = string.find(source, "\n", index + 1, true)
+			end
+		end
+		return starts
+	end
+	function paint()
+		local source = box.Text
 		local colors = {}
 		for _, kind in Colors.Code do
 			colors[kind] = Theme.color(`Code{kind}`):get():ToHex()
 		end
-		highlighted.Text = Highlighter.format(source, colors)
+		local shownGhost = if ghost
+			then { At = ghost.At, Text = ghost.Text, Color = Theme.color("TextMuted"):get():ToHex() }
+			else nil
+		if #source <= MAX_HIGHLIGHTED then
+			shownFrom, shownTo = nil, nil
+			highlighted.Position = UDim2.fromOffset(PADDING, PADDING)
+			highlighted.Size = UDim2.new(1, -PADDING * 2, 1, -PADDING * 2)
+			highlighted.Text = Highlighter.format(source, colors, shownGhost)
+		else
+			-- Long code: only the lines in view and around them are colored, in a label placed over them. The
+			-- lines above are read too, so a string or comment that started there is colored right.
+			local lines = lineStarts(source)
+			local canvas, window = scroller.CanvasPosition.Y, scroller.AbsoluteWindowSize.Y
+			local first = math.max(1, math.floor((canvas - PADDING) / lineHeight) + 1 - SHOWN_MARGIN)
+			local last = math.min(#lines, math.ceil((canvas + window - PADDING) / lineHeight) + SHOWN_MARGIN)
+			-- Within what Roblox draws, even with very long lines: from the lines in view out
+			local top = math.max(1, math.floor((canvas - PADDING) / lineHeight) + 1)
+			-- Scrolled past the end, as when the code just got shorter: the last lines
+			top = math.min(top, #lines)
+			first = math.min(first, top)
+			last = math.max(last, top)
+			local function length(from, to)
+				return (if lines[to + 1] then lines[to + 1] - 1 else #source + 1) - lines[from]
+			end
+			while last > top and length(first, last) > SHOWN_LIMIT do
+				if first < top then
+					first += 1
+				else
+					last -= 1
+				end
+			end
+			local readFrom = math.max(1, first - READ_BEHIND)
+			local sliceStart = lines[readFrom]
+			local sliceEnd = if lines[last + 1] then lines[last + 1] - 2 else #source
+			local slice = string.sub(source, sliceStart, sliceEnd)
+			local sliceGhost = if shownGhost
+				then { At = shownGhost.At - sliceStart + 1, Text = shownGhost.Text, Color = shownGhost.Color }
+				else nil
+			if sliceGhost and (sliceGhost.At < 1 or sliceGhost.At > #slice + 1) then
+				sliceGhost = nil
+			end
+			shownFrom, shownTo = first, last
+			highlighted.Position = UDim2.fromOffset(PADDING, PADDING + (first - 1) * lineHeight)
+			highlighted.Size = UDim2.new(1, -PADDING * 2, 0, (last - first + 1) * lineHeight)
+			highlighted.Text = Highlighter.format(slice, colors, sliceGhost, lines[first] - sliceStart + 1)
+		end
 		-- The label shows the text, the box just has the caret
 		box.TextTransparency = 1
 	end
@@ -233,6 +441,8 @@ return function(scope, options)
 		lineCount = 0
 		layout()
 		drawDiagnostics()
+		drawGuides()
+		caret.Draw()
 	end))
 
 	-- Keep the caret in view
@@ -296,9 +506,32 @@ return function(scope, options)
 		end
 	end)
 
+	-- Shows the rest of the selected suggestion after the caret, if it starts with what's typed
+	local function updateGhost()
+		local before = ghost
+		ghost = nil
+		local item = suggestions and popup.Selected()
+		local cursor = box.CursorPosition
+		if item and on("InlineSuggestions") and cursor > 0 and box:IsFocused() then
+			local from = item.From or suggestions.From
+			local insert = item.Insert or item.Label
+			local typed = string.sub(box.Text, from, cursor - 1)
+			if from <= cursor and string.sub(insert, 1, #typed) == typed and #insert > #typed then
+				ghost = { At = cursor, Text = string.sub(insert, #typed + 1) }
+			end
+		end
+		if before or ghost then
+			paint()
+		end
+	end
+
 	local function closePopup()
 		suggestions = nil
 		popup.Hide()
+		if ghost then
+			ghost = nil
+			paint()
+		end
 	end
 
 	local function suggest(explicit: boolean?)
@@ -319,6 +552,7 @@ return function(scope, options)
 			origin + caret + Vector2.new(0, lineHeight + 2),
 			origin + caret - Vector2.new(0, 2)
 		)
+		updateGhost()
 	end
 
 	-- Text we set ourselves. A flag doesn't work with deferred signals. Only the last text set is kept: the
@@ -352,7 +586,22 @@ return function(scope, options)
 		local cursor = if box.CursorPosition > 0 then box.CursorPosition else lastCursor
 		local from, insert = item.From or current.From, item.Insert or item.Label
 		history:Record(box.Text, cursor)
-		replace(from, cursor, insert)
+		-- Functions get their brackets, with the caret between them, unless they're already there
+		local callable = item.Kind == "Function" or item.Kind == "Method"
+		local brackets = callable
+			and on("AutoCloseBrackets")
+			and not item.Insert
+			and string.sub(box.Text, cursor, cursor) ~= "("
+		if brackets then
+			replace(from, cursor, insert .. "()")
+			box.CursorPosition = from + #insert + 1
+			insert ..= "("
+		else
+			replace(from, cursor, insert)
+		end
+		if options.OnAccept then
+			options.OnAccept(item)
+		end
 		if not box:IsFocused() then
 			refocus(from + #insert)
 		end
@@ -361,8 +610,14 @@ return function(scope, options)
 	local previousText = ""
 	-- The caret while the box showed previousText, which is where it was before an edit
 	local caretBefore = 0
+	local backspaceSince = nil -- When Backspace went down, while it's held
 	-- From an undo or redo until the check after it, so a change that the key makes isn't recorded
 	local applyingHistory = false
+	-- Whether Ctrl+Z or Ctrl+Y (⌘ on a Mac) is held: the text box may undo on its own then, with its own history
+	local function historyKeyDown(): boolean
+		return Input.isCtrlDown()
+			and (UserInputService:IsKeyDown(Enum.KeyCode.Z) or UserInputService:IsKeyDown(Enum.KeyCode.Y))
+	end
 	-- Ignore tabs typed before this time, the key was already handled
 	local swallowTabUntil = 0
 	local function onTextChanged()
@@ -378,20 +633,36 @@ return function(scope, options)
 				source = string.sub(source, 1, tab - 1) .. string.sub(source, tab + 1)
 				before = string.sub(before, 1, tab - 1) .. string.sub(before, tab + 1)
 			end
-			local fixedBefore = string.gsub(string.gsub(before, "\r", ""), "\t", INDENT)
-			local fixed = string.gsub(string.gsub(source, "\r", ""), "\t", INDENT)
+			-- Line breaks as \r\n or \r, as Enter types on some keyboards, become \n, so Enter still works
+			local function fix(value: string): string
+				value = string.gsub(string.gsub(value, "\r\n", "\n"), "\r", "\n")
+				return (string.gsub(value, "\t", INDENT))
+			end
+			local fixedBefore = fix(before)
+			local fixed = fix(source)
 			box.Text = fixed
 			if cursor > 0 then
 				box.CursorPosition = #fixedBefore + 1
 			end
 			return -- This runs again
 		end
+		if not applyingHistory and source ~= previousText and historyKeyDown() then
+			-- The text box undid or redid something itself, before Dex saw the key. Its history doesn't know
+			-- what Dex changed, and taking this as an edit would wipe Dex's own redo steps: put the text back,
+			-- and let Dex's history do it when the key arrives.
+			local cursor = box.CursorPosition
+			setText(previousText)
+			box.CursorPosition = math.min(cursor, #previousText + 1)
+			return
+		end
 
 		local old = previousText
 		previousText = source
 		text:set(source)
+		ghost = nil -- Its place moved; suggesting puts it back
 		paint()
 		layout()
+		drawGuides()
 
 		if expected[source] then
 			expected[source] = nil
@@ -425,12 +696,136 @@ return function(scope, options)
 			end
 			-- Auto indent
 			local _, _, lineStart = locate(source, at)
-			local indentation = CodeText.indentAfter(string.sub(source, lineStart, at - 1))
-			if indentation ~= "" then
+			local line = string.sub(source, lineStart, at - 1)
+			local base = string.match(line, "^ *") or ""
+			local indentation = CodeText.indentAfter(line)
+			-- What was after the caret, now on the new line
+			local rest = string.match(source, "^ *([^\n]*)", at + 1) or ""
+			local spaces = #(string.match(source, "^ *", at + 1) or "")
+			local opener = string.match(line, "([%(%[{])%s*$")
+			local closer = nil
+			if on("AutoEnd") and #indentation > #base and string.find(rest, "^[%)%]},;%s]*$") then
+				closer = CodeText.blockCloser(source, at, Lexer.tokenize(source))
+			end
+			-- Enter in a for, while or if line that's missing its do or then, such as before the last
+			-- bracket of for i, v in pairs(x:GetChildren()): the rest of the line stays up there, the
+			-- word goes after it, and the caret goes in the block
+			local header = if on("AutoEnd") and string.find(rest, "^[%)%]}]*%s*$")
+				then CodeText.missingHeaderWord(line .. rest)
+				else nil
+			if header then
+				local finished = (string.gsub(line .. rest, "%s+$", "")) .. " " .. header
+				local body = base .. INDENT
+				local before = string.sub(source, 1, lineStart - 1)
+				local after = string.sub(source, at + 1 + spaces + #rest)
+				local closing = ""
+				if header == "do" or not string.find(line, "^%s*elseif") then
+					local candidate = before .. finished .. "\n" .. body .. after
+					if CodeText.blockDepth(Lexer.tokenize(candidate)) > 0 then
+						closing = "\n" .. base .. "end"
+					end
+				end
+				setText(before .. finished .. "\n" .. body .. closing .. after)
+				box.CursorPosition = #before + #finished + 1 + #body + 1
+				closePopup()
+				return
+			elseif opener and string.sub(rest, 1, 1) == CodeText.PAIRS[opener] then
+				-- Between brackets: the caret's line is indented, and the closer goes on the line after it
+				replace(at + 1, at + 1 + spaces, indentation .. "\n" .. base)
+				box.CursorPosition = at + 1 + #indentation
+			elseif closer then
+				replace(at + 1, at + 1 + spaces, indentation .. "\n" .. base .. closer)
+				box.CursorPosition = at + 1 + #indentation
+			elseif indentation ~= "" then
 				replace(at + 1, at + 1, indentation)
 			end
 			closePopup()
 			return
+		end
+
+		-- Brackets and quotes: typing a closer that's already next steps over it, and erasing an opener
+		-- erases the closer that came with it
+		-- Next to the same character, the comparison can't tell which one was typed, but the caret can
+		local typedAt = at
+		if #inserted == 1 and caretBefore > 0 and string.sub(source, caretBefore, caretBefore) == inserted then
+			typedAt = caretBefore
+		end
+		local next = string.sub(source, typedAt + 1, typedAt + 1)
+		local isQuote = inserted == '"' or inserted == "'" or inserted == "`"
+		local closesBrackets, closesQuotes = on("AutoCloseBrackets"), on("AutoCloseQuotes")
+		if not applyingHistory and removed == "" and #inserted == 1 then
+			local wanted = if isQuote then closesQuotes else closesBrackets
+			if wanted and next == inserted and (isQuote or string.find(inserted, "[%)%]}]")) then
+				setText(old)
+				box.CursorPosition = typedAt + 1
+				closePopup()
+				return
+			end
+			local closer = CodeText.PAIRS[inserted]
+			if closer and wanted and CodeText.shouldClose(old, typedAt, inserted) then
+				history:Record(old, typedAt)
+				setText(string.sub(source, 1, typedAt) .. closer .. string.sub(source, typedAt + 1))
+				box.CursorPosition = typedAt + 1
+				if inserted == "(" or inserted == "{" then
+					closePopup()
+				else
+					suggest(false) -- Strings and indexes can have suggestions
+				end
+				return
+			end
+		elseif not applyingHistory and inserted == "" and #removed == 1 then
+			-- Backspace in the indentation at the start of a line erases back to the previous indent level,
+			-- as Tab added a whole one. Delete, which leaves the caret where it was, erases one space.
+			local cursor = box.CursorPosition
+			if removed == " " and cursor > 0 and (caretBefore <= 0 or caretBefore == cursor + 1) then
+				local _, _, lineStart = CodeText.locate(source, cursor)
+				local lead = string.sub(source, lineStart, cursor - 1)
+				local extra = #lead % #INDENT
+				if extra > 0 and string.find(lead, "^ *$") then
+					history:Record(old, cursor + 1)
+					setText(string.sub(source, 1, cursor - 1 - extra) .. string.sub(source, cursor))
+					box.CursorPosition = cursor - extra
+					closePopup()
+					return
+				end
+			end
+			-- Held Backspace: each repeat erases more, then a word at a time
+			local held = if backspaceSince then os.clock() - backspaceSince else 0
+			if held >= HELD_ERASE[1].After and cursor > 0 and (caretBefore <= 0 or caretBefore == cursor + 1) then
+				local before = string.sub(source, 1, cursor - 1)
+				local more = 0
+				if held >= HELD_WORDS then
+					-- The rest of the word, or of the spaces or symbols, before the caret
+					local run = string.match(before, "[%w_]+$") or string.match(before, "[ \t]+$")
+						or string.match(before, "[^%w_%s]+$") or ""
+					more = #run
+				else
+					for _, step in HELD_ERASE do
+						if held >= step.After then
+							more = step.Count - 1
+						end
+					end
+					-- Not past the start of the line
+					local lineStart = #before - (string.find(string.reverse(before), "\n", 1, true) or #before + 1) + 2
+					more = math.min(more, cursor - lineStart)
+				end
+				if more > 0 then
+					history:Record(old, cursor + 1, { Kind = "Erase", At = cursor - more })
+					setText(string.sub(source, 1, cursor - 1 - more) .. string.sub(source, cursor))
+					box.CursorPosition = cursor - more
+					closePopup()
+					return
+				end
+			end
+			local closer = CodeText.PAIRS[removed]
+			local wanted = if CodeText.PAIRS[removed] == removed then closesQuotes else closesBrackets
+			if closer and wanted and string.sub(source, at, at) == closer then
+				history:Record(old, at + 1)
+				setText(string.sub(source, 1, at - 1) .. string.sub(source, at + 1))
+				box.CursorPosition = at
+				closePopup()
+				return
+			end
 		end
 
 		if source ~= old and not applyingHistory then
@@ -446,7 +841,8 @@ return function(scope, options)
 
 		-- Suggest while typing a word or erasing
 		local typedWord = removed == "" and #inserted == 1 and string.find(inserted, "[%w_%.:\"'%[]")
-		if typedWord or (suggestions and inserted == "" and #removed == 1) then
+		local waitsForCtrlSpace = not on("SuggestWhileTyping") and not suggestions
+		if (typedWord and not waitsForCtrlSpace) or (suggestions and inserted == "" and #removed == 1) then
 			suggest(false)
 		else
 			closePopup()
@@ -577,11 +973,22 @@ return function(scope, options)
 		end)
 	end
 
+	scope:Connect(UserInputService.InputEnded, function(input)
+		if input.KeyCode == Enum.KeyCode.Backspace then
+			backspaceSince = nil
+		end
+	end)
+	scope:Connect(box.FocusLost, function()
+		backspaceSince = nil
+	end)
 	scope:Connect(UserInputService.InputBegan, function(input)
 		if input.UserInputType ~= Enum.UserInputType.Keyboard or not box:IsFocused() then
 			return
 		end
 		local key = input.KeyCode
+		if key == Enum.KeyCode.Backspace then
+			backspaceSince = os.clock()
+		end
 		if suggestions and (key == Enum.KeyCode.Up or key == Enum.KeyCode.Down) then
 			-- The box moves the caret too
 			local cursor = box.CursorPosition
@@ -589,6 +996,7 @@ return function(scope, options)
 			popup.Move(if key == Enum.KeyCode.Up then -1 else 1)
 			task.defer(function()
 				box.CursorPosition = cursor
+				updateGhost()
 			end)
 			task.delay(0.1, function()
 				-- In case it never moved
@@ -650,6 +1058,14 @@ return function(scope, options)
 			elseif key == Enum.KeyCode.Z then
 				-- Ctrl+Shift+Z redoes, like Ctrl+Y
 				applyHistory(Input.isShiftDown())
+			elseif key == Enum.KeyCode.A then
+				-- Text boxes don't all take ⌘A on a Mac, so select everything here too
+				task.defer(function()
+					if box:IsFocused() then
+						box.CursorPosition = #box.Text + 1
+						box.SelectionStart = 1
+					end
+				end)
 			elseif key == Enum.KeyCode.Y then
 				applyHistory(true)
 			end
@@ -672,10 +1088,22 @@ return function(scope, options)
 	paint()
 	layout()
 	drawDiagnostics()
+	drawGuides()
 
 	return {
 		Container = container,
 		Box = box,
+		--- Replaces all the code, as one step that Ctrl+Z undoes
+		Replace = function(value: string)
+			local old, cursor = box.Text, box.CursorPosition
+			if value == old then
+				return
+			end
+			closePopup()
+			history:Record(old, if cursor > 0 then cursor else 1)
+			setText(value)
+			box.CursorPosition = math.clamp(cursor, 1, #value + 1)
+		end,
 		--- Moves the caret to a line and column and focuses the editor.
 		GoTo = function(line: number, column: number?)
 			local source = box.Text

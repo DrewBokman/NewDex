@@ -165,13 +165,55 @@ function Highlighter.tokenize(source: string)
 	return tokens
 end
 
---- Returns code as rich text. Colors are hex codes by kind.
-function Highlighter.format(source: string, colors: { [string]: string }): string
+--[[
+	Returns code as rich text. Colors are hex codes by kind.
+	ghost is text shown faded before byte At, such as a suggestion after the caret: { At, Text, Color }.
+	It isn't part of the code, so it doesn't change how the code is colored.
+	from leaves out the code before that byte, which is still read so what follows is colored right.
+]]
+function Highlighter.format(
+	source: string,
+	colors: { [string]: string },
+	ghost: { At: number, Text: string, Color: string }?,
+	from: number?
+): string
 	local parts = {}
+	local function add(text: string, color: string?)
+		if text ~= "" then
+			text = escape(text)
+			table.insert(parts, if color then `<font color="#{color}">{text}</font>` else text)
+		end
+	end
+	local function addGhost()
+		table.insert(parts, `<font color="#{ghost.Color}" transparency="0.45">{escape(ghost.Text)}</font>`)
+	end
+	local position = 1
+	local placed = ghost == nil or ghost.Text == "" or ghost.At < (from or 1)
+	local skip = from or 1
 	for _, token in Highlighter.tokenize(source) do
 		local color = token.Kind and colors[token.Kind]
-		local text = escape(token.Text)
-		table.insert(parts, if color then `<font color="#{color}">{text}</font>` else text)
+		local finish = position + #token.Text - 1
+		if finish < skip then
+			position = finish + 1
+			continue
+		elseif position < skip then
+			-- Starts before from: only the rest of it shows
+			token = { Text = string.sub(token.Text, skip - position + 1), Kind = token.Kind }
+			position = skip
+		end
+		if not placed and ghost.At <= finish then
+			local cut = ghost.At - position
+			add(string.sub(token.Text, 1, cut), color)
+			addGhost()
+			add(string.sub(token.Text, cut + 1), color)
+			placed = true
+		else
+			add(token.Text, color)
+		end
+		position = finish + 1
+	end
+	if not placed then
+		addGhost()
 	end
 	return table.concat(parts)
 end

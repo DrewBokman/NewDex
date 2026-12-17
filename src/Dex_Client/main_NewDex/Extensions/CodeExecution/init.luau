@@ -5,6 +5,7 @@ local Dex = script:FindFirstAncestor("main_NewDex")
 local CodeAssist = require(script.Stores.CodeAssist)
 local CommandBar = require(script.CommandBar)
 local Executor = require(script.Stores.Executor)
+local Input = require(Dex.Core.Input)
 local Layout = require(script.ScriptEditor.Layout)
 local ScriptEditor = require(script.ScriptEditor)
 local Scripts = require(script.Stores.Scripts)
@@ -104,9 +105,10 @@ return function(dex)
 		local isNew = console.LastPosition == nil and console.Docked:get() == nil and console.Home == nil
 		local gui = frame and frame:FindFirstAncestorOfClass("ScreenGui")
 		if isNew and gui and not console.Open:get() then
+			local at = Input.toOffset(gui, frame.AbsolutePosition)
 			local area = {
-				X = frame.AbsolutePosition.X,
-				Y = frame.AbsolutePosition.Y,
+				X = at.X,
+				Y = at.Y,
 				Width = frame.AbsoluteSize.X,
 				Height = frame.AbsoluteSize.Y,
 			}

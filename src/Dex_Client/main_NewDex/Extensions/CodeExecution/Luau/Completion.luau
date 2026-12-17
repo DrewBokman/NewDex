@@ -493,6 +493,26 @@ local function score(label: string, typed: string): number?
 	return 4
 end
 
+-- Suggestions picked lately, by label: when one was picked, counted in picks. They come first among
+-- suggestions that match as well, so a name used a lot is at hand.
+local recent = {}
+local picks = 0
+local MAX_RECENT = 300
+
+--- Notes that a suggestion was picked
+function Completion.remember(label: string)
+	picks += 1
+	recent[label] = picks
+	-- Forget the oldest once there are too many
+	if picks % MAX_RECENT == 0 then
+		for name, pick in recent do
+			if pick <= picks - MAX_RECENT then
+				recent[name] = nil
+			end
+		end
+	end
+end
+
 local function rank(candidates, typed)
 	local seen, ranked = {}, {}
 	for _, item in candidates do
@@ -508,6 +528,10 @@ local function rank(candidates, typed)
 	table.sort(ranked, function(a, b)
 		if a.Score ~= b.Score then
 			return a.Score < b.Score
+		end
+		local pickA, pickB = recent[a.Label] or 0, recent[b.Label] or 0
+		if pickA ~= pickB then
+			return pickA > pickB
 		end
 		local orderA, orderB = KIND_ORDER[a.Kind] or 5, KIND_ORDER[b.Kind] or 5
 		if orderA ~= orderB then

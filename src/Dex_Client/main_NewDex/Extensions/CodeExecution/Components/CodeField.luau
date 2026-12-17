@@ -7,7 +7,8 @@ local CodeText = require(script.Parent.CodeText)
 local Colors = require(script.Parent.Parent.Colors)
 local CompletionPopup = require(script.Parent.CompletionPopup)
 local Corner = require(Dex.Components.Corner)
-local Highlighter = require(script.Parent.Parent.Luau.Highlighter)
+local Caret = require(Dex.Components.Caret)
+local Highlighter = require(Dex.Core.Highlighter)
 local Input = require(Dex.Core.Input)
 local Label = require(Dex.Components.Label)
 local New = require(Dex.Core.New)
@@ -28,13 +29,14 @@ return function(scope, options)
 	local text = options.Text
 	local diagnostics = options.Diagnostics or State.value({})
 	local badge = options.Badge or State.value(nil)
-	local container = New(scope, "Frame", { BackgroundColor3 = Theme.color("Field"), BackgroundTransparency = 0 })
+	local container = New(scope, "Frame", { Name = "CodeField", BackgroundColor3 = Theme.color("Field"), BackgroundTransparency = 0 })
 	for property, value in options.Props or {} do
 		(container :: any)[property] = value
 	end
 	Corner(scope, container, "Medium", "BorderSubtle")
 
 	Label(scope, {
+		Name = "Badge",
 		Font = Theme.FontBold,
 		Position = UDim2.fromOffset(8, 0),
 		Size = UDim2.new(0, BADGE_WIDTH - 8, 1, 0),
@@ -51,6 +53,7 @@ return function(scope, options)
 		Parent = container,
 	})
 	local scroller = New(scope, "ScrollingFrame", {
+		Name = "Scroller",
 		AutomaticCanvasSize = Enum.AutomaticSize.X,
 		Position = State.computed(scope, { badge }, function(shown)
 			return UDim2.fromOffset(if shown then BADGE_WIDTH else 8, 0)
@@ -62,8 +65,10 @@ return function(scope, options)
 		end),
 		Parent = container,
 	})
-	local underlines = New(scope, "Frame", { Size = UDim2.fromScale(1, 1), Parent = scroller })
+	local selectionLayer = New(scope, "Frame", { Name = "SelectionLayer", Size = UDim2.fromScale(1, 1), Parent = scroller })
+	local underlines = New(scope, "Frame", { Name = "Underlines", Size = UDim2.fromScale(1, 1), Parent = scroller })
 	local highlighted = New(scope, "TextLabel", {
+		Name = "Highlighted",
 		AutomaticSize = Enum.AutomaticSize.X,
 		Font = Enum.Font.Code,
 		RichText = true,
@@ -73,6 +78,7 @@ return function(scope, options)
 		Parent = scroller,
 	})
 	local box = New(scope, "TextBox", {
+		Name = "Input",
 		AutomaticSize = Enum.AutomaticSize.X,
 		Font = Enum.Font.Code,
 		PlaceholderColor3 = Theme.color("TextDisabled"),
@@ -83,14 +89,36 @@ return function(scope, options)
 		ZIndex = 2,
 		Parent = scroller,
 	})
+	local caretLayer = New(scope, "Frame", { Name = "CaretLayer", Size = UDim2.fromScale(1, 1), ZIndex = 3, Parent = scroller })
 	local charWidth = TextService:GetTextSize(string.rep("M", 40), Theme.Text.Body, Enum.Font.Code, Vector2.new(1e6, 1e6)).X
 		/ 40
+	local lineHeight = TextService:GetTextSize("M", Theme.Text.Body, Enum.Font.Code, Vector2.new(1e6, 1e6)).Y
 
 	-- position is in bytes, so count characters
 	local function widthBefore(position: number): number
 		local before = string.sub(text:get(), 1, position - 1)
 		return (utf8.len(before) or #before) * charWidth
 	end
+
+	-- The text is centered in the field
+	local function lineTop(): number
+		return math.floor((scroller.AbsoluteSize.Y - lineHeight) / 2)
+	end
+	Caret.new(scope, {
+		Box = box,
+		Below = selectionLayer,
+		Above = caretLayer,
+		CaretAt = function(position: number)
+			return Vector2.new(widthBefore(position), lineTop())
+		end,
+		Rects = function(from: number, to: number)
+			local x = widthBefore(from)
+			return { { X = x, Y = lineTop(), Width = widthBefore(to) - x } }
+		end,
+		LineHeight = function()
+			return lineHeight
+		end,
+	})
 
 	local function update()
 		local colors = {}
@@ -111,6 +139,7 @@ return function(scope, options)
 			local finish = math.clamp(diagnostic.Finish, start, math.max(start, length))
 			local x = widthBefore(start)
 			New(markScope, "Frame", {
+				Name = "Underline",
 				BackgroundColor3 = Theme.color(Colors.Severity[diagnostic.Severity] or "Info"),
 				BackgroundTransparency = if diagnostic.Severity == "Info" then 0.5 else 0,
 				Position = UDim2.new(0, x, 1, -6),
@@ -207,7 +236,24 @@ return function(scope, options)
 	local previous = ""
 	-- Ignore tabs typed before this time, the key was already handled
 	local swallowTabUntil = 0
+	-- Set when a line break that Enter typed picked a suggestion, so the Enter that follows doesn't run
+	local enterAcceptedAt = 0
 	scope:Connect(box:GetPropertyChangedSignal("Text"), function()
+		-- Enter can type a line break before the field sees the key. It's Enter, not a space: it picks
+		-- the suggestion, or does nothing here and runs the code when the focus goes.
+		local removed, inserted = CodeText.difference(previous, box.Text)
+		if removed == "" and string.find(inserted, "^[\r\n]+$") then
+			local cursor = box.CursorPosition
+			setText(previous)
+			if suggestions then
+				enterAcceptedAt = os.clock()
+				box.CursorPosition = math.max(1, cursor - #inserted)
+				accept()
+			elseif cursor > 0 then
+				box.CursorPosition = math.max(1, cursor - #inserted)
+			end
+			return
+		end
 		if options.OnMultiline and string.find(box.Text, "[\r\n]") and box.Text ~= text:get() then
 			-- Pasted lines. Joined into one, a comment would hide the code after it. A line break at either
 			-- end of what was pasted is only joined.
@@ -294,7 +340,12 @@ return function(scope, options)
 		end
 	end)
 	scope:Connect(box.FocusLost, function(enterPressed)
-		if enterPressed and suggestions then
+		if enterPressed and os.clock() - enterAcceptedAt < 0.3 then
+			-- This Enter already picked a suggestion
+			enterAcceptedAt = 0
+			refocus(lastCursor)
+			return
+		elseif enterPressed and suggestions then
 			-- A suggestion that is the word already typed, as Ctrl+Space can show, would change nothing, so
 			-- Enter runs the code instead
 			local item = popup and popup.Selected()

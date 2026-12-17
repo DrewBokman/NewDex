@@ -1,21 +1,26 @@
 local Dex = script:FindFirstAncestor("main_NewDex")
 
 local Button = require(Dex.Components.Button)
+local Completion = require(script.Parent.Luau.Completion)
 local CodeAssist = require(script.Parent.Stores.CodeAssist)
 local CodeEditor = require(script.Parent.Components.CodeEditor)
 local Confirm = require(script.Parent.Confirm)
 local Corner = require(Dex.Components.Corner)
 local Dialog = require(Dex.Components.Dialog)
 local Draft = require(script.Draft)
+local Format = require(script.Parent.Luau.Format)
+local Input = require(Dex.Core.Input)
 local IconButton = require(Dex.Components.IconButton)
 local Label = require(Dex.Components.Label)
 local Layout = require(script.Layout)
 local Menu = require(Dex.Components.Menu)
 local New = require(Dex.Core.New)
 local Rows = require(script.Rows)
+local Settings = require(Dex.Stores.Settings)
 local SegmentedControl = require(Dex.Components.SegmentedControl)
 local State = require(Dex.Core.State)
 local TextField = require(Dex.Components.TextField)
+local Sounds = require(Dex.Theme.Sounds)
 local Theme = require(Dex.Theme)
 local VirtualList = require(Dex.Components.VirtualList)
 
@@ -234,7 +239,11 @@ return function(scope, content: Frame, context)
 			runFailure:set(nil)
 			task.spawn(function()
 				local ok, reason = executor:Run(source, where, if name then `"{name}"` else "the script editor's code")
-				if ok ~= false or scope:IsDestroyed() then
+				if scope:IsDestroyed() then
+					return
+				end
+				Sounds.play(if ok == false then "Error" else "Success")
+				if ok ~= false then
 					return
 				end
 				reason = if type(reason) == "string" then reason else "It was refused."
@@ -298,7 +307,15 @@ return function(scope, content: Frame, context)
 	-- The saved scripts: beside the code in a wide editor, or over it when the Scripts button opens them.
 	-- Beside it they're on the window's own background with a divider, over it they're on a panel styled
 	-- like a menu's. It's a button so that clicks on it don't reach the code below.
+	-- Hidden from beside the code; the Scripts button shows it again. It starts hidden, and shows by itself
+	-- once there are saved scripts, until it's hidden or shown by hand.
+	local sidebarHidden = State.value(true)
+	local sidebarChosen = false
+	local sidebarWidth = nil -- How wide it was resized to, or nil
+	local wide = false -- There's room for it beside the code
+	local relayout -- Defined below
 	local sidebar = New(scope, "TextButton", {
+		Name = "Sidebar",
 		Size = UDim2.new(0, Layout.SIDEBAR, 1, 0),
 		Visible = State.computed(scope, { sideBySide, listOpen }, function(beside, isOpen)
 			return beside or isOpen
@@ -307,6 +324,7 @@ return function(scope, content: Frame, context)
 		Parent = content,
 	})
 	local panel = New(scope, "Frame", {
+		Name = "Panel",
 		BackgroundColor3 = Theme.color("SurfaceRaised"),
 		Size = UDim2.fromScale(1, 1),
 		Visible = State.computed(scope, { sideBySide }, function(beside)
@@ -319,6 +337,7 @@ return function(scope, content: Frame, context)
 	Theme.glass(scope, panel, "SurfaceRaised")
 	-- Closes the saved scripts when they're open over the code and the code is clicked
 	local scrim = New(scope, "TextButton", {
+		Name = "Scrim",
 		Visible = State.computed(scope, { sideBySide, listOpen }, function(beside, isOpen)
 			return not beside and isOpen
 		end),
@@ -330,7 +349,8 @@ return function(scope, content: Frame, context)
 			end,
 		},
 	})
-	New(scope, "Frame", {
+	local divider = New(scope, "Frame", {
+		Name = "Divider",
 		BackgroundColor3 = Theme.color("BorderSubtle"),
 		BackgroundTransparency = 0,
 		Position = UDim2.new(1, -1, 0, 0),
@@ -338,13 +358,63 @@ return function(scope, content: Frame, context)
 		Visible = sideBySide,
 		Parent = sidebar,
 	})
-	TextField(scope, {
+	-- Dragging the list's edge beside the code resizes it. The divider shows where while hovered.
+	local grip = New(scope, "TextButton", {
+		Name = "ResizeGrip",
+		Position = UDim2.new(1, -4, 0, 0),
+		Size = UDim2.new(0, 8, 1, 0),
+		Visible = sideBySide,
+		ZIndex = 4,
+		Parent = sidebar,
+	})
+	local gripHovered, resizing = State.value(false), State.value(false)
+	scope:Add(State.computed(scope, { gripHovered, resizing, Theme.Mode }, function(hovered, isResizing)
+		return Theme.color(if hovered or isResizing then "Accent" else "BorderSubtle"):get()
+	end):observe(function(color)
+		divider.BackgroundColor3 = color
+	end))
+	scope:Connect(grip.MouseEnter, function()
+		gripHovered:set(true)
+	end)
+	scope:Connect(grip.MouseLeave, function()
+		gripHovered:set(false)
+	end)
+	scope:Connect(grip.InputBegan, function(input)
+		if not Input.isPrimary(input) then
+			return
+		end
+		local start = sidebar.AbsoluteSize.X
+		resizing:set(true)
+		Input.drag(scope, input, function(_, delta)
+			sidebarWidth = start + delta.X
+			relayout()
+		end, function()
+			resizing:set(false)
+		end)
+	end)
+	local search = TextField(scope, {
 		Clearable = true,
 		Placeholder = "Saved scripts",
 		Text = filter,
+		Props = { Name = "Search", Position = UDim2.fromOffset(8, 7), Parent = sidebar },
+	})
+	-- Beside the code, there's a button to hide the list too. TextField takes plain values only.
+	scope:Add(sideBySide:observe(function(beside)
+		local buttons = if beside then 2 * Theme.Control + 8 else Theme.Control + 4
+		search.Size = UDim2.new(1, -16 - buttons, 0, Theme.Control)
+	end))
+	IconButton(scope, {
+		OnActivated = function()
+			sidebarChosen = true
+			sidebarHidden:set(true)
+			relayout()
+		end,
 		Props = {
-			Position = UDim2.fromOffset(8, 7),
-			Size = UDim2.new(1, -16 - Theme.Control - 4, 0, Theme.Control),
+			Name = "HideButton",
+			Position = UDim2.new(1, -8 - 2 * Theme.Control - 4, 0, 7),
+			Text = "‹",
+			TextSize = Theme.Text.Title,
+			Visible = sideBySide,
 			Parent = sidebar,
 		},
 	})
@@ -356,12 +426,21 @@ return function(scope, content: Frame, context)
 			end)
 		end,
 		Props = {
+			Name = "NewButton",
 			Position = UDim2.new(1, -8 - Theme.Control, 0, 7),
 			Text = "+",
 			TextSize = Theme.Text.Title,
 			Parent = sidebar,
 		},
 	})
+	scope:Add(scripts.List:observe(function(list)
+		if not sidebarChosen and sidebarHidden:get() ~= (#list == 0) then
+			sidebarHidden:set(#list == 0)
+			if relayout then
+				relayout()
+			end
+		end
+	end))
 	local shown = State.computed(scope, { scripts.List, filter }, function(list, query)
 		local needle = string.lower(query)
 		local result = {}
@@ -373,12 +452,14 @@ return function(scope, content: Frame, context)
 		return result
 	end)
 	local listArea = New(scope, "Frame", {
+		Name = "ListArea",
 		Position = UDim2.fromOffset(4, LIST_TOP),
 		Size = UDim2.new(1, -8, 1, -LIST_TOP - 4),
 		Parent = sidebar,
 	})
 	-- Why the saved scripts couldn't be loaded, above any saved since, with a way to try again
 	local loadFailure = New(scope, "Frame", {
+		Name = "LoadFailure",
 		Size = UDim2.new(1, 0, 0, LOAD_FAILURE),
 		Visible = State.computed(scope, { scripts.Failed }, function(problem)
 			return problem ~= nil
@@ -386,6 +467,7 @@ return function(scope, content: Frame, context)
 		Parent = listArea,
 	})
 	Label(scope, {
+		Name = "LoadFailureMessage",
 		Position = UDim2.fromOffset(4, 4),
 		Size = UDim2.new(1, -8, 0, 48),
 		Text = State.computed(scope, { scripts.Failed }, function(problem)
@@ -402,6 +484,7 @@ return function(scope, content: Frame, context)
 			task.spawn(scripts.Load, scripts)
 		end,
 		Props = {
+			Name = "RetryButton",
 			Position = UDim2.fromOffset(4, 56),
 			Size = UDim2.fromOffset(64, Theme.Control),
 			Text = "Retry",
@@ -412,6 +495,7 @@ return function(scope, content: Frame, context)
 		return if problem then LOAD_FAILURE else 0
 	end)
 	local listHolder = New(scope, "Frame", {
+		Name = "ListHolder",
 		Position = State.computed(scope, { listTop }, function(top)
 			return UDim2.fromOffset(0, top)
 		end),
@@ -442,9 +526,10 @@ return function(scope, content: Frame, context)
 				end,
 			})
 		end,
-		Props = { Size = UDim2.fromScale(1, 1), Parent = listHolder },
+		Props = { Name = "ScriptList", Size = UDim2.fromScale(1, 1), Parent = listHolder },
 	})
 	Label(scope, {
+		Name = "EmptyListMessage",
 		Position = UDim2.fromOffset(8, 8),
 		Size = UDim2.new(1, -16, 0, 40),
 		Text = State.computed(scope, { scripts.Loaded, scripts.Failed, scripts.List }, function(loaded, failed, list)
@@ -460,8 +545,9 @@ return function(scope, content: Frame, context)
 		Parent = listArea,
 	})
 
-	local main = New(scope, "Frame", { Size = UDim2.fromScale(1, 1), Parent = content })
+	local main = New(scope, "Frame", { Name = "Main", Size = UDim2.fromScale(1, 1), Parent = content })
 	local toolbar = New(scope, "Frame", {
+		Name = "Toolbar",
 		Position = UDim2.fromOffset(Layout.PADDING, Layout.TOP),
 		Size = UDim2.new(1, -2 * Layout.PADDING, 0, Theme.Control),
 		Parent = main,
@@ -469,48 +555,90 @@ return function(scope, content: Frame, context)
 	-- By their names in Layout. relayout places them, and hides those it doesn't place.
 	local items = {}
 	--- A toolbar button, which relayout places
-	local function tool(text: string, onActivated: () -> ())
-		return IconButton(scope, { OnActivated = onActivated, Props = { Text = text, Parent = toolbar } })
+	local function tool(name: string, text: string, onActivated: () -> ())
+		return IconButton(scope, { OnActivated = onActivated, Props = { Name = name, Text = text, Parent = toolbar } })
 	end
 	items.Scripts = IconButton(scope, {
 		Active = listOpen,
 		OnActivated = function()
-			listOpen:set(not listOpen:get())
+			if wide then
+				-- Back beside the code
+				sidebarChosen = true
+				sidebarHidden:set(false)
+				relayout()
+			else
+				listOpen:set(not listOpen:get())
+			end
 		end,
-		Props = { Text = "Scripts", Parent = toolbar },
+		Props = { Name = "ScriptsButton", Text = "Scripts", Parent = toolbar },
 	})
 	items.Title = Label(scope, {
+		Name = "Title",
 		Font = Theme.FontBold,
 		Text = State.computed(scope, { current, dirty }, function(script, isDirty)
 			return `{script.Name or "New script"}{if isDirty then " •" else ""}`
 		end),
 		Parent = toolbar,
 	})
-	items.Save = tool("Save", function()
+	items.Save = tool("SaveButton", "Save", function()
 		save(false)
 	end)
 	scope:Add(busy:observe(function(isBusy)
 		items.Save.Text = if isBusy then "..." else "Save"
 	end))
-	items.SaveAs = tool("Save as", function()
+	items.SaveAs = tool("SaveAsButton", "Save as", function()
 		save(true)
 	end)
-	items.Rename = tool("Rename", rename)
-	items.Delete = tool("Delete", delete)
+	items.Rename = tool("RenameButton", "Rename", rename)
+	items.Delete = tool("DeleteButton", "Delete", delete)
+	-- Beautify indents the code by its blocks, Minify puts it on one line without comments. Ctrl+Z undoes
+	-- either. Code with an unfinished string or comment is left alone, and the status bar says why.
+	local editor -- Made below the toolbar
+	local function reformat(how)
+		local formatted, problem = how(code:get())
+		if formatted then
+			editor.Replace(formatted)
+		else
+			runFailure:set(problem)
+			Sounds.play("Error")
+		end
+	end
+	items.Beautify = tool("BeautifyButton", "Beautify", function()
+		reformat(Format.beautify)
+	end)
+	items.Minify = tool("MinifyButton", "Minify", function()
+		reformat(Format.minify)
+	end)
 	-- Save as, Rename and Delete, when there isn't room for their buttons
-	items.More = tool("…", function()
+	items.More = tool("MoreButton", "…", function()
 		local button = items.More
-		Menu.open(scope, context.Overlay, {
-			Items = {
-				{
-					Text = "Save as",
-					OnActivated = function()
-						save(true)
-					end,
-				},
-				{ Text = "Rename", OnActivated = rename },
-				{ Text = "Delete", OnActivated = delete },
+		local choices = {
+			{
+				Text = "Save as",
+				OnActivated = function()
+					save(true)
+				end,
 			},
+			{ Text = "Rename", OnActivated = rename },
+			{ Text = "Delete", OnActivated = delete },
+		}
+		-- When there's no room for their buttons
+		if not items.Beautify.Visible then
+			table.insert(choices, {
+				Text = "Beautify",
+				OnActivated = function()
+					reformat(Format.beautify)
+				end,
+			})
+			table.insert(choices, {
+				Text = "Minify",
+				OnActivated = function()
+					reformat(Format.minify)
+				end,
+			})
+		end
+		Menu.open(scope, context.Overlay, {
+			Items = choices,
 			Position = button.AbsolutePosition + Vector2.new(0, button.AbsoluteSize.Y + 4),
 			FlipHeight = button.AbsoluteSize.Y + 8,
 			Width = 160,
@@ -524,7 +652,7 @@ return function(scope, content: Frame, context)
 			OnSelected = function(name)
 				view:set(name)
 			end,
-			Props = { Parent = toolbar },
+			Props = { Name = "ViewSwitch", Parent = toolbar },
 		})
 	end
 	items.Run = Button(scope, {
@@ -532,16 +660,20 @@ return function(scope, content: Frame, context)
 		OnActivated = function()
 			run(code:get(), current:get().Name)
 		end,
-		Props = { Text = "▶ Run", Parent = toolbar },
+		Props = { Name = "RunButton", Text = "▶ Run", Parent = toolbar },
 	})
 
-	local editor = CodeEditor(scope, {
+	editor = CodeEditor(scope, {
 		Text = code,
 		Diagnostics = problems,
 		Overlay = context.Overlay,
 		Complete = function(source, cursor, explicit)
 			return assist:Complete(source, cursor, explicit, lastGlobals)
 		end,
+		OnAccept = function(item)
+			Completion.remember(item.Label)
+		end,
+		Settings = Settings.ScriptEditor,
 		OnCaret = function(line, column)
 			caret:set(`Ln {line}, Col {column}`)
 		end,
@@ -551,15 +683,16 @@ return function(scope, content: Frame, context)
 		OnRun = function()
 			run(code:get(), current:get().Name)
 		end,
-		Props = { Parent = main },
+		Props = { Name = "Editor", Parent = main },
 	})
 
 	local problemsArea = New(scope, "Frame", {
+		Name = "Problems",
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
 		Parent = main,
 	})
-	New(scope, "UICorner", { CornerRadius = Theme.Radius.Medium, Parent = problemsArea })
+	Corner(scope, problemsArea, "Medium")
 	VirtualList(scope, {
 		Items = problems,
 		RowHeight = 20,
@@ -570,9 +703,10 @@ return function(scope, content: Frame, context)
 				end,
 			})
 		end,
-		Props = { Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, 0, 1, -4), Parent = problemsArea },
+		Props = { Name = "ProblemList", Position = UDim2.fromOffset(0, 2), Size = UDim2.new(1, 0, 1, -4), Parent = problemsArea },
 	})
 	Label(scope, {
+		Name = "NoProblems",
 		Position = UDim2.fromOffset(10, 4),
 		Size = UDim2.new(1, -20, 0, 18),
 		Text = "No problems found",
@@ -585,12 +719,14 @@ return function(scope, content: Frame, context)
 	})
 
 	local status = New(scope, "Frame", {
+		Name = "StatusBar",
 		Position = UDim2.new(0, 10, 1, -Layout.STATUS),
 		Size = UDim2.new(1, -20, 0, Layout.STATUS),
 		Parent = main,
 	})
 	-- Why code didn't run, or else how many problems it has
 	Label(scope, {
+		Name = "Summary",
 		Size = State.computed(scope, { runFailure }, function(failure)
 			return if failure then UDim2.fromScale(1, 1) else UDim2.fromScale(0.6, 1)
 		end),
@@ -611,6 +747,7 @@ return function(scope, content: Frame, context)
 		Parent = status,
 	})
 	Label(scope, {
+		Name = "CaretPosition",
 		Font = Enum.Font.Code,
 		Position = UDim2.fromScale(0.6, 0),
 		Size = UDim2.new(0.4, 0, 1, 0),
@@ -628,10 +765,16 @@ return function(scope, content: Frame, context)
 	local windowScale = content.Parent and content.Parent:FindFirstChildOfClass("UIScale")
 
 	-- Places everything for the size of the window, as it is when it's fully open: see Layout
-	local function relayout()
+	function relayout()
 		local scale = if windowScale and windowScale.Scale > 0 then windowScale.Scale else 1
 		local size = content.AbsoluteSize / scale
-		local layout = Layout.arrange(size.X, size.Y, items.Switch ~= nil)
+		local layout = Layout.arrange(
+			size.X,
+			size.Y,
+			items.Switch ~= nil,
+			{ Width = sidebarWidth, Hidden = sidebarHidden:get() }
+		)
+		wide = layout.Wide
 		sideBySide:set(layout.SideBySide)
 		if layout.SideBySide then
 			listOpen:set(false)

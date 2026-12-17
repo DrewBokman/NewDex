@@ -118,6 +118,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 
 	local function create()
 		popup = New(scope, "Frame", {
+			Name = "CompletionPopup",
 			BackgroundColor3 = Theme.color("SurfaceRaised"),
 			BackgroundTransparency = 0,
 			Visible = false,
@@ -126,6 +127,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 		})
 		Corner(scope, popup, "Medium", "Border")
 		thumb = New(scope, "Frame", {
+			Name = "ScrollThumb",
 			BackgroundColor3 = Theme.color("Border"),
 			BackgroundTransparency = 0,
 			Visible = false,
@@ -138,6 +140,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 			local size = UDim2.new(1, -8, 0, ROW_HEIGHT)
 			-- The selected row is painted under the button, which shows the hover color
 			local highlight = New(scope, "Frame", {
+				Name = "SuggestionHighlight",
 				BackgroundColor3 = Theme.color("Selected"),
 				BackgroundTransparency = 0,
 				Position = position,
@@ -148,6 +151,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 			})
 			Corner(scope, highlight, "Small")
 			local button = New(scope, "TextButton", {
+				Name = "Suggestion",
 				Position = position,
 				Size = size,
 				ZIndex = 52,
@@ -180,6 +184,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 				Button = button,
 				Highlight = highlight,
 				Badge = Label(scope, {
+					Name = "Kind",
 					Font = Theme.FontBold,
 					Size = UDim2.new(0, 22, 1, 0),
 					TextSize = Theme.Text.Small,
@@ -188,6 +193,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 					Parent = button,
 				}),
 				Label = Label(scope, {
+					Name = "Label",
 					Font = Enum.Font.Code,
 					Position = UDim2.fromOffset(24, 0),
 					Size = UDim2.new(1, -120, 1, 0),
@@ -195,6 +201,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 					Parent = button,
 				}),
 				Detail = Label(scope, {
+					Name = "Detail",
 					Position = UDim2.new(1, -96, 0, 0),
 					Size = UDim2.new(0, 90, 1, 0),
 					TextColor3 = Theme.color("TextDisabled"),
@@ -221,7 +228,7 @@ return function(parentScope, overlay: ScreenGui, onAccept, onReleased)
 			create()
 		end
 		items, selected, first, wheel = list, 1, 1, 0
-		anchorBelow, anchorAbove = below, above
+		anchorBelow, anchorAbove = Input.toOffset(overlay, below), Input.toOffset(overlay, above)
 		draw()
 	end
 

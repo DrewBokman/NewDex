@@ -53,7 +53,7 @@ local function signal()
 	return self
 end
 
-local EVENTS = { Activated = true, FocusLost = true, InputBegan = true, InputChanged = true, InputEnded = true }
+local EVENTS = { Activated = true, Focused = true, FocusLost = true, InputBegan = true, InputChanged = true, InputEnded = true }
 local made = {}
 
 --[[
@@ -91,7 +91,11 @@ local function instance(className: string)
 			values.Destroyed = true
 		end,
 		CaptureFocus = function()
+			local wasFocused = values.Focused
 			values.Focused = true
+			if not wasFocused then
+				changed("Event Focused"):Fire()
+			end
 			if values.CursorPosition < 1 then
 				object.CursorPosition = #values.Text + 1
 			end
@@ -157,13 +161,14 @@ local function token(name: string)
 end
 local Dex = {
 	Components = {
+		Caret = token("Caret"),
 		Corner = token("Corner"),
 		Dialog = token("Dialog"),
 		Interaction = token("Interaction"),
 		Label = token("Label"),
 		Menu = token("Menu"),
 	},
-	Core = { Input = token("Input"), New = token("New"), State = token("State") },
+	Core = { Highlighter = token("Highlighter"), Input = token("Input"), New = token("New"), State = token("State") },
 	Theme = token("Theme"),
 }
 Dex.Components.Parent = Dex
@@ -171,7 +176,7 @@ Dex.Core.Parent = Dex
 local Extension = {
 	Colors = token("Colors"),
 	Confirm = token("Confirm"),
-	Luau = { Highlighter = token("Highlighter") },
+	Luau = { Lexer = token("Lexer") },
 	Components = {
 		CodeEditor = token("CodeEditor"),
 		CodeField = token("CodeField"),
@@ -187,10 +192,14 @@ local function fakeRequire(target)
 	return assert(modules[target], `nothing fakes {target.Name}`)
 end
 
+local held = {} -- Keys held down, by name
 local UserInputService = {
 	InputBegan = signal(),
 	InputChanged = signal(),
 	InputEnded = signal(),
+	IsKeyDown = function(_, key)
+		return held[key] == true
+	end,
 }
 -- Monospaced: 8 by 16 pixels a character
 local TextService = {
@@ -203,9 +212,11 @@ local TextService = {
 		return Vector2.new(widest * 8, lines * 16)
 	end,
 }
+local RunService = { Heartbeat = signal() }
 local game = {
 	GetService = function(_, name)
-		return assert(({ UserInputService = UserInputService, TextService = TextService })[name], `no fake {name}`)
+		local services = { UserInputService = UserInputService, TextService = TextService, RunService = RunService }
+		return assert(services[name], `no fake {name}`)
 	end,
 }
 
@@ -316,6 +327,10 @@ modules[Dex.Core.Input] = {
 	drag = function(_, _, onMove, onEnd)
 		table.insert(drags, { Move = onMove, End = onEnd })
 	end,
+	-- The fake guis start at the top-left, like Dex's, which ignore the inset
+	toOffset = function(_, position)
+		return position
+	end,
 }
 modules[Dex.Components.Interaction] = function() end
 load(`{ROOT}Components/Corner.lua`, Dex.Components, Dex.Components.Corner)
@@ -330,11 +345,17 @@ modules[Dex.Components.Menu] = {
 		table.insert(menus, options)
 	end,
 }
-modules[Extension.Luau.Highlighter] = {
-	format = function(source)
-		return source
+-- Shows ghost text in brackets, so tests can see where it is
+modules[Dex.Core.Highlighter] = {
+	format = function(source, _, ghost, from)
+		if ghost then
+			source = `{string.sub(source, 1, ghost.At - 1)}[{ghost.Text}]{string.sub(source, ghost.At)}`
+		end
+		return string.sub(source, from or 1)
 	end,
 }
+load(`{ROOT}Components/Caret.luau`, Dex.Components, Dex.Components.Caret)
+load(`{EXTENSION}Luau/Lexer.luau`, Extension.Luau, Extension.Luau.Lexer)
 load(`{EXTENSION}Colors.luau`, Extension, Extension.Colors)
 load(`{EXTENSION}Components/CodeText.luau`, Extension.Components, Extension.Components.CodeText)
 load(`{EXTENSION}Components/CompletionPopup.luau`, Extension.Components, Extension.Components.CompletionPopup)
@@ -423,7 +444,7 @@ local function press(key: string)
 	UserInputService.InputBegan:Fire({ UserInputType = "UserInputType.Keyboard", KeyCode = `KeyCode.{key}` })
 	settle()
 end
-local function editor(source: string)
+local function editor(source: string, settings: { [string]: boolean }?)
 	local start = #made
 	local text = State.value(source)
 	local scope = Scope.new()
@@ -431,6 +452,7 @@ local function editor(source: string)
 		Text = text,
 		Overlay = overlay,
 		Complete = complete,
+		Settings = settings,
 		Props = { Size = UDim2.fromOffset(400, 300) },
 	})
 	local box = boxAfter(start)
@@ -460,9 +482,9 @@ for _, deferred in { true, false } do
 	typeText(box, "r", deferred)
 	assert(box.CursorPosition == 22, "typed")
 	typeText(box, "\n", deferred)
-	assert(box.Text == "local p = game:GetService\nprint(p)", `Enter accepts the suggestion ({box.Text})`)
+	assert(box.Text == "local p = game:GetService()\nprint(p)", `Enter accepts the suggestion ({box.Text})`)
 	if deferred then
-		assert(box.CursorPosition == 26, `after the suggestion ({box.CursorPosition})`)
+		assert(box.CursorPosition == 27, `between its brackets ({box.CursorPosition})`)
 	end
 
 	-- A suggestion that is the word already typed doesn't take Enter
@@ -484,9 +506,276 @@ for _, deferred in { true, false } do
 	end
 end
 
+-- Enter after a line that opens a block adds its end, unless it has one
+for _, deferred in { true, false } do
+	local box = editor("if x then")
+	moveCaret(box, 10)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "if x then\n    \nend", `adds end ({box.Text})`)
+	if deferred then
+		assert(box.CursorPosition == 15, `the caret is inside the block ({box.CursorPosition})`)
+	end
+
+	box = editor("f(function())")
+	moveCaret(box, 13)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "f(function()\n    \nend)", `end goes before the bracket ({box.Text})`)
+
+	box = editor("repeat")
+	moveCaret(box, 7)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "repeat\n    \nuntil", `repeat gets until ({box.Text})`)
+
+	box = editor("local t = {}")
+	moveCaret(box, 12)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "local t = {\n    \n}", `brackets open onto their own lines ({box.Text})`)
+
+	-- Enter before the last bracket of a for line finishes it: do after the bracket, the caret in the block
+	box = editor("for i,v in pairs(workspace:GetChildren())")
+	moveCaret(box, 41)
+	typeText(box, "\n", deferred)
+	assert(
+		box.Text == "for i,v in pairs(workspace:GetChildren()) do\n    \nend",
+		`the bracket stays on the line and do follows it ({box.Text})`
+	)
+	if deferred then
+		assert(box.CursorPosition == 50, `the caret is in the block ({box.CursorPosition})`)
+	end
+
+	box = editor("    if ready")
+	moveCaret(box, 13)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "    if ready then\n        \n    end", `if gets then and end ({box.Text})`)
+
+	box = editor("while true do\nend")
+	moveCaret(box, 14)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "while true do\n    \nend", `a finished line with its end only indents ({box.Text})`)
+
+	box = editor("for i in pairs(")
+	moveCaret(box, 16)
+	typeText(box, "\n", deferred)
+	assert(not string.find(box.Text, "do"), `an open bracket isn't finished ({box.Text})`)
+
+	box = editor("if x then", { AutoEnd = false })
+	moveCaret(box, 10)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "if x then\n    ", `the setting turns it off ({box.Text})`)
+end
+
+-- Long code is colored too, only around the lines in view, and again as it scrolls
+do
+	local lines = {}
+	for index = 1, 3000 do
+		table.insert(lines, `local value{index} = {index}`)
+	end
+	local start = #made
+	local box = editor(table.concat(lines, "\n"))
+	local highlighted = assert(find(function(object)
+		return object.ClassName == "TextLabel" and object.RichText == true
+	end, start), "the colored label")
+	local scroller = box.Parent.Parent
+	scroller.CanvasPosition = Vector2.new(0, 0)
+	assert(string.find(highlighted.Text, "^local value1 = 1\n"), `the top lines are colored ({string.sub(highlighted.Text, 1, 40)})`)
+	assert(#highlighted.Text < 20000, `only around the lines in view ({#highlighted.Text})`)
+	scroller.CanvasPosition = Vector2.new(0, 16 * 2000)
+	assert(string.find(highlighted.Text, "value2000", 1, true), "scrolled down, the lines there are colored")
+	assert(not string.find(highlighted.Text, "value1 =", 1, true), "and not the top ones")
+	assert(highlighted.Position.Y.Offset > 16 * 1900, "the label is over them")
+	-- Scrolled far down, the code gets shorter in lines, as after Minify: no error, its last lines show
+	box:Set("Text", string.rep("x = 1 ", 2000) .. "\n" .. string.rep("y = 2 ", 2000))
+	box:Set("CursorPosition", -1)
+	box:Changed("Text")
+	settle()
+	assert(string.find(highlighted.Text, "y = 2", 1, true), `the last lines are colored ({string.sub(highlighted.Text, 1, 30)})`)
+end
+
+-- Backspace in a line's indentation erases a whole indent level, as Tab added one
+do
+	local box = editor("        x")
+	moveCaret(box, 9)
+	typeInto(box, "       x", 8, true) -- Backspace
+	assert(box.Text == "    x" and box.CursorPosition == 5, `one indent level goes ({box.Text})`)
+	typeInto(box, "   x", 4, true)
+	assert(box.Text == "x" and box.CursorPosition == 1, `and the next ({box.Text})`)
+
+	box = editor("      x") -- Six spaces: back to four
+	moveCaret(box, 7)
+	typeInto(box, "     x", 6, true)
+	assert(box.Text == "    x", `to the previous level ({box.Text})`)
+
+	box = editor("a   b") -- Spaces after code are erased one at a time
+	moveCaret(box, 5)
+	typeInto(box, "a  b", 4, true)
+	assert(box.Text == "a  b", `only in indentation ({box.Text})`)
+end
+
+-- Holding Backspace erases faster the longer it's held, then a word at a time, and it all undoes as one
+do
+	local box = editor("local value = abc + defgh")
+	box:CaptureFocus()
+	moveCaret(box, 26)
+	press("Backspace")
+	typeInto(box, "local value = abc + defg", 25, true)
+	assert(box.Text == "local value = abc + defg", `at first one at a time ({box.Text})`)
+	task.wait(0.85)
+	typeInto(box, "local value = abc + def", 24, true)
+	assert(box.Text == "local value = abc + de", `held, two at a time ({box.Text})`)
+	task.wait(1.2)
+	typeInto(box, "local value = abc + d", 22, true)
+	assert(box.Text == "local value = abc + ", `held longer, the rest of the word ({box.Text})`)
+	typeInto(box, "local value = abc +", 20, true)
+	assert(box.Text == "local value = abc ", `then the next run, a symbol ({box.Text})`)
+	UserInputService.InputEnded:Fire({ UserInputType = "UserInputType.Keyboard", KeyCode = "KeyCode.Backspace" })
+	typeInto(box, "local value = abc", 18, true)
+	assert(box.Text == "local value = abc", `let go, one at a time again ({box.Text})`)
+end
+
+-- Brackets and quotes close themselves, a typed closer steps over the one that's there, and erasing
+-- an opener erases its closer
+do
+	local box = editor("")
+	moveCaret(box, 1)
+	typeText(box, "(", true)
+	assert(box.Text == "()" and box.CursorPosition == 2, `( closes ({box.Text})`)
+	typeText(box, ")", true)
+	assert(box.Text == "()" and box.CursorPosition == 3, `) steps over ({box.Text}, {box.CursorPosition})`)
+
+	box = editor("")
+	moveCaret(box, 1)
+	typeText(box, "[", true)
+	assert(box.Text == "[]", `[ closes ({box.Text})`)
+	typeInto(box, "]", 1, true) -- Backspace
+	assert(box.Text == "" and box.CursorPosition == 1, `erasing [ erases ] ({box.Text})`)
+
+	box = editor("")
+	moveCaret(box, 1)
+	typeText(box, '"', true)
+	assert(box.Text == '""' and box.CursorPosition == 2, `quotes close ({box.Text})`)
+	typeText(box, "a", true)
+	typeText(box, '"', true)
+	assert(box.Text == '"a"' and box.CursorPosition == 4, `a typed quote steps over ({box.Text})`)
+
+	box = editor("isn")
+	moveCaret(box, 4)
+	typeText(box, "'", true)
+	assert(box.Text == "isn'", `no closing quote after a word ({box.Text})`)
+
+	box = editor("x")
+	moveCaret(box, 1)
+	typeText(box, "(", true)
+	assert(box.Text == "(x", `no closer before a word ({box.Text})`)
+
+	box = editor("", { AutoCloseBrackets = false, AutoCloseQuotes = true })
+	moveCaret(box, 1)
+	typeText(box, "(", true)
+	assert(box.Text == "(", `the setting turns brackets off ({box.Text})`)
+	typeText(box, "'", true)
+	assert(box.Text == "(''", `but not quotes ({box.Text})`)
+end
+
+-- Undo and redo still work when the text box undoes on its own first, as Roblox's can: its change is
+-- put back, and Dex's own history runs
+for _, deferred in { true, false } do
+	local box, text = editor("")
+	moveCaret(box, 1)
+	for _, character in { "l", "o", "c", "a", "l", " ", "x" } do
+		typeText(box, character, deferred)
+	end
+	keys.Ctrl, held["KeyCode.Z"] = true, true
+	typeInto(box, "local x", 6, deferred) -- The box's own undo, which knows nothing of Dex's steps
+	typeInto(box, "loca", 5, deferred)
+	assert(box.Text == "local x", `the box's undo is put back ({box.Text})`)
+	press("Z")
+	assert(box.Text == "local ", `Dex undoes ({box.Text})`)
+	held["KeyCode.Z"] = nil
+	held["KeyCode.Y"] = true
+	typeInto(box, "", 1, deferred) -- The box's own redo
+	press("Y")
+	held["KeyCode.Y"] = nil
+	keys.Ctrl = false
+	assert(box.Text == "local x" and text:get() == "local x", `Dex redoes ({box.Text})`)
+end
+
+-- Undo takes back what the editor added with a key in one step, and Ctrl+A (⌘A on a Mac) selects all
+for _, deferred in { true, false } do
+	local box = editor("x = ")
+	moveCaret(box, 5)
+	typeText(box, "(", deferred)
+	assert(box.Text == "x = ()", `closed ({box.Text})`)
+	keys.Ctrl = true
+	press("Z")
+	keys.Ctrl = false
+	assert(box.Text == "x = ", `one undo takes the pair back ({box.Text})`)
+
+	box = editor("if x then")
+	moveCaret(box, 10)
+	typeText(box, "\n", deferred)
+	assert(box.Text == "if x then\n    \nend", "end added")
+	keys.Ctrl = true
+	press("Z")
+	keys.Ctrl = false
+	assert(box.Text == "if x then", `one undo takes the line and its end back ({box.Text})`)
+
+	keys.Ctrl = true
+	press("A")
+	keys.Ctrl = false
+	assert(box.SelectionStart == 1 and box.CursorPosition == #box.Text + 1, "Ctrl+A selects everything")
+end
+
+-- The selected suggestion shows faded after the caret, and Tab fills it in
+do
+	local start = #made
+	local box = editor("x = game:GetSer")
+	local label = find(function(object)
+		return object.ClassName == "TextLabel" and object.RichText == true and object.ZIndex == 3
+	end, start)
+	moveCaret(box, 16)
+	typeText(box, "v", true)
+	assert(label.Text == "x = game:GetServ[ice]", `the rest of the suggestion follows the caret ({label.Text})`)
+	press("Tab")
+	assert(box.Text == "x = game:GetService()", `Tab fills it in, with brackets ({box.Text})`)
+	assert(box.CursorPosition == 21, `the caret is between them ({box.CursorPosition})`)
+	assert(label.Text == "x = game:GetService()", `and the ghost is gone ({label.Text})`)
+
+	box = editor("x = game:GetSer", { InlineSuggestions = false, SuggestWhileTyping = true })
+	label = find(function(object)
+		return object.ClassName == "TextLabel" and object.RichText == true and object.ZIndex == 3
+	end, #made - 40)
+	moveCaret(box, 16)
+	typeText(box, "v", true)
+	assert(not string.find(box.Text, "%["), "no ghost with the setting off")
+
+	start = #made
+	box = editor("x = game:GetSer", { SuggestWhileTyping = false })
+	moveCaret(box, 16)
+	typeText(box, "v", true)
+	assert(#visibleSuggestions(start) == 0, "no suggestions while typing with the setting off")
+end
+
+-- Indent guides run through indented lines
+do
+	local start = #made
+	editor("if x then\n    y()\n\n    z()\nend")
+	local guides = all(function(object)
+		return object.ClassName == "Frame" and object.BackgroundTransparency == 0.82 and object.Visible
+	end, start)
+	assert(#guides == 1, `one guide for the block ({#guides})`)
+	-- Lines 2 to 4, 16 pixels each, after 6 of padding
+	assert(guides[1].Position == UDim2.fromOffset(6, 22), `at the first level ({guides[1].Position})`)
+	assert(guides[1].Size == UDim2.fromOffset(1, 48), `through the blank line ({guides[1].Size})`)
+
+	start = #made
+	editor("if x then\n    y()\nend", { IndentGuides = false })
+	assert(#all(function(object)
+		return object.ClassName == "Frame" and object.BackgroundTransparency == 0.82 and object.Visible
+	end, start) == 0, "the setting turns them off")
+end
+
 -- Clicking a suggestion inserts it, although the click takes the focus from the box first
 do
-	local box, _, start = editor("local p = game:Get\nprint(p)")
+	local box, _, start = editor("local p = game:Get\nprint(p)", { AutoCloseBrackets = false })
 	moveCaret(box, 19)
 	typeText(box, "S", true)
 	assert(#visibleSuggestions(start) == 1, "one suggestion")
@@ -620,7 +909,7 @@ for _, deferred in { true, false } do
 		typeText(box, character, deferred)
 	end
 	press("Tab")
-	assert(box.Text == "-- print(1)\nprint(2)\ngame:GetService", `Tab accepts ({box.Text})`)
+	assert(box.Text == "-- print(1)\nprint(2)\ngame:GetService()", `Tab accepts ({box.Text})`)
 	keys.Ctrl = true
 	press("Z")
 	assert(box.Text == "-- print(1)\nprint(2)\ngame:GetS", `undo the suggestion ({box.Text})`)
@@ -715,6 +1004,46 @@ do
 	assert(currentLine.BackgroundTransparency == 0.5, "back in Dark")
 end
 
+-- The box's own text is hidden, so the caret and the selection are drawn for it
+do
+	local start = #made
+	local box = editor("ab\ncdef")
+	moveCaret(box, 5) -- Before the d
+	local caret = find(function(object)
+		return object.ClassName == "Frame" and object.Size == UDim2.fromOffset(2, 16)
+	end, start)
+	-- 6 pixels of padding, 8 by 16 pixels a character, and the caret is 2 wide around its place
+	assert(caret and caret.Visible and caret.Position == UDim2.fromOffset(13, 22), "the caret is drawn before the d")
+
+	box.SelectionStart = 2
+	settle()
+	local function selected()
+		return all(function(object)
+			return object.ClassName == "Frame" and object.BackgroundColor3 == colors.Selected:get() and object.Visible
+		end, start)
+	end
+	local rects = selected()
+	table.sort(rects, function(a, b)
+		return a.Position.Y.Offset < b.Position.Y.Offset
+	end)
+	assert(#rects == 2, `one rectangle a line ({#rects})`)
+	assert(
+		rects[1].Position == UDim2.fromOffset(14, 6) and rects[1].Size == UDim2.fromOffset(16, 16),
+		"the b and the line break after it are selected"
+	)
+	assert(
+		rects[2].Position == UDim2.fromOffset(6, 22) and rects[2].Size == UDim2.fromOffset(8, 16),
+		"and the c on the next line"
+	)
+
+	box.SelectionStart = -1
+	settle()
+	assert(#selected() == 0, "the selection goes away")
+	box:ReleaseFocus()
+	settle()
+	assert(not caret.Visible, "and the caret goes away without focus")
+end
+
 -- The command bar's field
 local function field(options)
 	local start = #made
@@ -759,6 +1088,17 @@ do
 	submitted = false
 	box:CaptureFocus()
 
+	-- Enter that types a line break before the field sees the key picks the suggestion, with no space
+	typeText(box, ":GetChil", true)
+	typeText(box, "d", true)
+	typeText(box, "\n", true)
+	box:Set("Focused", false)
+	box.FocusLost:Fire(true)
+	settle()
+	assert(text:get() == "game:GetService:GetService:GetChildren", `Enter's line break picks it ({text:get()})`)
+	assert(not submitted, "and doesn't run the code")
+	box:CaptureFocus()
+
 	-- Clicking a suggestion
 	typeText(box, ":Get", true)
 	typeText(box, "A", true)
@@ -769,7 +1109,7 @@ do
 	row.Activated:Fire()
 	drags[#drags].End()
 	settle()
-	assert(text:get() == "game:GetService:GetService:GetAttribute", `the click inserts it ({text:get()})`)
+	assert(text:get() == "game:GetService:GetService:GetChildren:GetAttribute", `the click inserts it ({text:get()})`)
 end
 do
 	-- Pasted lines go somewhere else instead of being joined
