@@ -19,7 +19,7 @@ jobs:
         run: selene generate-roblox-std
 
       - name: Lint
-        run: selene src
+        run: selene src module adonis
 
       - name: Test
         run: |
@@ -34,6 +34,8 @@ jobs:
           rojo build -o NewDex.rbxm default.project.json
           rojo build -o NewDex.rbxl place.project.json
           rojo build -o NewDexPortable.rbxm portable.project.json
+          rojo build -o NewDexModule.rbxm module.project.json
+          rojo build -o Server-NewDex.rbxm adonis.project.json
 
       - uses: actions/upload-artifact@v5
         with:
@@ -42,3 +44,5 @@ jobs:
             NewDex.rbxm
             NewDex.rbxl
             NewDexPortable.rbxm
+            NewDexModule.rbxm
+            Server-NewDex.rbxm

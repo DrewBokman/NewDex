@@ -1,0 +1,57 @@
+name: publish-module
+
+# When a release is published, attaches the NewDex MainModule and the Adonis plugin to it, and
+# uploads the MainModule to Roblox as a new version of the published asset. Servers that load
+# NewDex by asset id, such as the Adonis plugin with ModuleId set, then get the new version.
+#
+# The upload needs:
+# - the ROBLOX_API_KEY secret: an Open Cloud API key with the assets:write permission
+# - the NEWDEX_MODULE_ASSET_ID variable: the id of the MainModule model, published once by hand
+# Without them, only the files are attached to the release.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, such as v1.2.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+      ASSET_ID: ${{ vars.NEWDEX_MODULE_ASSET_ID }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: ok-nick/setup-aftman@v0.4.2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        run: |
+          rojo build -o NewDexModule.rbxm module.project.json
+          rojo build -o Server-NewDex.rbxm adonis.project.json
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" NewDexModule.rbxm Server-NewDex.rbxm --clobber
+
+      - name: Upload the MainModule to Roblox
+        if: env.ROBLOX_API_KEY != '' && env.ASSET_ID != ''
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --request PATCH "https://apis.roblox.com/assets/v1/assets/$ASSET_ID" \
+            --header "x-api-key: $ROBLOX_API_KEY" \
+            --form-string "request={\"assetId\": $ASSET_ID}" \
+            --form "fileContent=@NewDexModule.rbxm;type=model/x-rbxm"

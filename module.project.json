@@ -1,0 +1,12 @@
+{
+	"name": "MainModule",
+	"tree": {
+		"$path": "module/MainModule.luau",
+		"NewDex": {
+			"$path": "src",
+			"$properties": {
+				"Disabled": true
+			}
+		}
+	}
+}

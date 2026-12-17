@@ -1,0 +1,9 @@
+{
+	"name": "Server-NewDex",
+	"tree": {
+		"$path": "adonis/Server-NewDex.luau",
+		"MainModule": {
+			"$path": "module.project.json"
+		}
+	}
+}
