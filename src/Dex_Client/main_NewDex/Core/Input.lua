@@ -37,11 +37,33 @@ function Input.pointer(): Vector2
 	return UserInputService:GetMouseLocation() - game:GetService("GuiService"):GetGuiInset()
 end
 
+--[[
+	Turns a position in AbsolutePosition's space, such as Input.pointer(), InputObject.Position or
+	another object's AbsolutePosition, into an offset inside parent. Dex's ScreenGuis ignore the GUI
+	inset, so their offsets start above the space AbsolutePosition is measured in.
+]]
+function Input.toOffset(parent: GuiBase2d, position: Vector2): Vector2
+	return Vector2.new(position.X, position.Y) - parent.AbsolutePosition
+end
+
+-- Keys that work as Ctrl in Dex's shortcuts: Ctrl, and on a Mac ⌘, which Roblox calls Super
+local CTRL_KEYS = {
+	Enum.KeyCode.LeftControl,
+	Enum.KeyCode.RightControl,
+	Enum.KeyCode.LeftSuper,
+	Enum.KeyCode.RightSuper,
+	Enum.KeyCode.LeftMeta,
+	Enum.KeyCode.RightMeta,
+}
+
+--- Whether Ctrl, or ⌘ on a Mac, is held: Dex's shortcuts take either, so ⌘Z undoes and ⌘A selects all
 function Input.isCtrlDown(): boolean
-	return UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
-		or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
-		or UserInputService:IsKeyDown(Enum.KeyCode.LeftMeta)
-		or UserInputService:IsKeyDown(Enum.KeyCode.RightMeta)
+	for _, key in CTRL_KEYS do
+		if UserInputService:IsKeyDown(key) then
+			return true
+		end
+	end
+	return false
 end
 
 function Input.isShiftDown(): boolean

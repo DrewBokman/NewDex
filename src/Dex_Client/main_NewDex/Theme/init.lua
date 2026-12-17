@@ -1,5 +1,6 @@
 -- The active theme. Theme.color returns a state, so bound properties follow mode changes automatically.
 -- Glass is the dark palette on see-through panels, with Roblox's UIBlur blurring the game behind them.
+-- Classic is Moon's original Dex, which old Adonis used: its own colors and square corners (see Theme.radius).
 
 local New = require(script.Parent.Core.New)
 local State = require(script.Parent.Core.State)
@@ -57,6 +58,32 @@ local COLORS = {
 		CodeNumber = rgb(255, 198, 0),
 		CodeComment = rgb(130, 138, 158),
 	},
+	-- The colors of Moon's Dex (Settings.Theme in its main.lua), which old Adonis used
+	Classic = {
+		Surface = rgb(45, 45, 45), -- Main2
+		SurfaceRaised = rgb(52, 52, 52), -- Main1
+		Field = rgb(38, 38, 38), -- TextBox
+		Hover = rgb(60, 60, 60), -- Button, which Explorer rows show on hover
+		Press = rgb(40, 40, 40), -- ButtonPress
+		Selected = rgb(11, 90, 175), -- ListSelection
+		Border = rgb(33, 33, 33), -- Outline1
+		BorderSubtle = rgb(32, 32, 32), -- Menu
+		Accent = rgb(0, 170, 255), -- The line under the open app in its menu
+		OnAccent = rgb(255, 255, 255),
+		Text = rgb(255, 255, 255), -- Text
+		TextMuted = rgb(204, 204, 204), -- Syntax.Text
+		TextDisabled = rgb(100, 100, 100), -- PlaceholderText
+		Danger = rgb(255, 0, 0), -- Important
+		IconTint = rgb(255, 255, 255),
+		Info = rgb(97, 161, 241), -- Syntax.LocalProperty
+		Warning = rgb(255, 198, 0), -- Syntax.Number
+		CodeKeyword = rgb(248, 109, 124), -- Syntax.Keyword
+		CodeGlobal = rgb(132, 214, 247), -- Syntax.BuiltIn
+		CodeCall = rgb(253, 251, 172), -- Syntax.FunctionName
+		CodeString = rgb(173, 241, 149), -- Syntax.String
+		CodeNumber = rgb(255, 198, 0), -- Syntax.Number
+		CodeComment = rgb(102, 102, 102), -- Syntax.Comment
+	},
 	Light = {
 		Surface = rgb(250, 251, 253),
 		SurfaceRaised = rgb(255, 255, 255),
@@ -100,7 +127,7 @@ local GLASS_FILL = if blurSupported
 
 local Theme = {
 	Mode = State.value("Dark"),
-	Modes = { "Dark", "Light", "Glass" },
+	Modes = { "Dark", "Light", "Glass", "Classic" },
 	BlurSupported = blurSupported,
 	Font = Enum.Font.BuilderSans,
 	FontBold = Enum.Font.BuilderSansBold,
@@ -122,6 +149,27 @@ end)
 --- Returns a State, errors if the color doesn't exist
 function Theme.color(name: string)
 	return colors[name] or error(`Unknown theme color {name}`, 2)
+end
+
+--- The current code colors as hex, by kind ("Keyword", "String", ...), for Core.Highlighter
+function Theme.codeColors(): { [string]: string }
+	local result = {}
+	for name, color in colors do
+		local kind = string.match(name, "^Code(%a+)$")
+		if kind then
+			result[kind] = color:get():ToHex()
+		end
+	end
+	return result
+end
+
+--- The corner radius for a size ("Small", "Medium", "Large" or "Full") in the current mode. Classic is square,
+--- except Full, which makes pills and dots.
+function Theme.radius(size: string): UDim
+	if Theme.Mode:get() == "Classic" and size ~= "Full" then
+		return UDim.new(0, 0)
+	end
+	return Theme.Radius[size]
 end
 
 --- The background transparency for a color in the current mode: 0 except in Glass
@@ -152,20 +200,61 @@ function Theme.glass(scope, panel: GuiObject, color: string)
 	end
 end
 
--- Menus in Dark and Light let this much of the blurred game through (none without UIBlur)
-local FROSTED_FILL = if blurSupported then 0.14 else 0
+-- How much of the blurred game menus let through: in Dark and Light, and in Glass, where they're a
+-- little clearer than Glass panels. None without UIBlur, which keeps their text readable.
+local FROSTED_FILL = if blurSupported then 0.32 else 0
+local FROSTED_GLASS_FILL = if blurSupported then 0.38 else GLASS_FILL.SurfaceRaised
 
 --- Like glass, but blurred in every mode: menus are frosted in Dark and Light too, and in Glass they
 --- look like the other Glass panels.
 function Theme.frosted(scope, panel: GuiObject, color: string)
 	scope:Add(Theme.Mode:observe(function(mode)
-		panel.BackgroundTransparency = if mode == "Glass" then Theme.transparency(color) else FROSTED_FILL
+		panel.BackgroundTransparency = if mode == "Glass"
+			then math.max(FROSTED_GLASS_FILL, Theme.transparency(color))
+			else FROSTED_FILL
 	end))
 	if blurSupported then
 		New(scope, BLUR_CLASS, {
 			Strength = (Enum :: any).UIBlurStrength.Heavy,
 			Parent = panel,
 		})
+	end
+end
+
+-- How much of the game translucent panels let through, and the lightest blur behind them that Roblox has.
+-- Nearly opaque without UIBlur, so text stays readable over the game.
+local TRANSLUCENT_FILL = if blurSupported then 0.28 else 0.06
+local BLURRED_FILL = if blurSupported then 0.15 else 0.06 -- Heavily blurred, but only slightly see-through
+local LIGHT_BLUR = nil
+pcall(function()
+	local strengths = (Enum :: any).UIBlurStrength
+	for _, name in { "Light", "Low", "Medium" } do
+		local found, item = pcall(function()
+			return strengths[name]
+		end)
+		if found and item then
+			LIGHT_BLUR = item
+			break
+		end
+	end
+end)
+
+--- Makes a panel see-through with a very slight blur of the game behind it, in every mode, or a heavy one
+--- if heavy is true. In Glass it's at least as see-through as other Glass panels.
+function Theme.translucent(scope, panel: GuiObject, color: string, heavy: boolean?)
+	local fill = if heavy then BLURRED_FILL else TRANSLUCENT_FILL
+	scope:Add(Theme.Mode:observe(function(mode)
+		panel.BackgroundTransparency = if mode == "Glass" then math.max(fill, Theme.transparency(color)) else fill
+	end))
+	if blurSupported then
+		local blur = New(scope, BLUR_CLASS, { Parent = panel })
+		if heavy then
+			blur.Strength = (Enum :: any).UIBlurStrength.Heavy
+		elseif LIGHT_BLUR then
+			pcall(function()
+				(blur :: any).Strength = LIGHT_BLUR
+			end)
+		end
 	end
 end
 

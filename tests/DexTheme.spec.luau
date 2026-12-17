@@ -35,7 +35,7 @@ local function loadTheme(hasBlur: boolean)
 			end,
 		},
 		Enum = { Font = {}, UIBlurStrength = { Heavy = "Heavy" } },
-		UDim = { new = function() end },
+		UDim = require("@lune/roblox").UDim,
 		Instance = {
 			new = function(className)
 				assert(hasBlur and className == "UIBlur", `no {className}`)
@@ -102,7 +102,7 @@ assert(blur.Enabled == true and panel.BackgroundTransparency > 0.1, "blur and se
 Theme.Mode:set("Light")
 assert(blur.Enabled == false and panel.BackgroundTransparency == 0, "blur off again after Glass")
 
--- A frosted panel, like a menu, is blurred and a little see-through in every mode
+-- A frosted panel, like a menu, is blurred and see-through in every mode
 Theme.Mode:set("Dark")
 local menu = { BackgroundTransparency = 0 }
 Theme.frosted(scope, menu, "SurfaceRaised")
@@ -110,11 +110,15 @@ local menuBlur = made[#made]
 assert(menuBlur.ClassName == "UIBlur" and menuBlur.Parent == menu, "frosted should add a UIBlur to the panel")
 assert(menuBlur.Enabled ~= false, "and keep it on")
 local frostedDark = menu.BackgroundTransparency
-assert(frostedDark > 0 and frostedDark < 0.3, "a little see-through in Dark")
+assert(frostedDark >= 0.3 and frostedDark < 0.5, `see-through in Dark, but readable ({frostedDark})`)
 Theme.Mode:set("Light")
 assert(menu.BackgroundTransparency == frostedDark, "the same in Light")
 Theme.Mode:set("Glass")
-assert(menu.BackgroundTransparency == Theme.transparency("SurfaceRaised"), "and like other panels in Glass")
+local frostedGlass = menu.BackgroundTransparency
+assert(
+	frostedGlass > Theme.transparency("SurfaceRaised") and frostedGlass < 0.5,
+	`clearer than other Glass panels in Glass ({frostedGlass})`
+)
 
 -- Without UIBlur: Glass still works, nearly opaque, and nothing is created
 local Fallback, fallbackMade = loadTheme(false)
@@ -130,5 +134,47 @@ Fallback.Mode:set("Dark")
 local plainMenu = { BackgroundTransparency = 1 }
 Fallback.frosted(scope, plainMenu, "SurfaceRaised")
 assert(#fallbackMade == 0 and plainMenu.BackgroundTransparency == 0, "without blur, menus stay opaque")
+
+-- A translucent panel, like the Explorer, is see-through with a slight blur in every mode
+do
+	Theme.Mode:set("Dark")
+	local explorer = { BackgroundTransparency = 0 }
+	local before = #made
+	Theme.translucent(scope, explorer, "Surface")
+	local blur = made[before + 1]
+	assert(blur and blur.ClassName == "UIBlur" and blur.Parent == explorer, "it has a UIBlur")
+	local dark = explorer.BackgroundTransparency
+	assert(dark > 0.15 and dark < 0.4, `see-through, but readable ({dark})`)
+	Theme.Mode:set("Glass")
+	assert(explorer.BackgroundTransparency >= Theme.transparency("Surface"), "at least as clear as Glass panels")
+	Theme.Mode:set("Classic")
+	assert(explorer.BackgroundTransparency == dark, "the same in Classic")
+	Theme.Mode:set("Dark")
+	local list = { BackgroundTransparency = 0 }
+	local count = #made
+	Theme.translucent(scope, list, "Surface", true)
+	local heavy = made[count + 1]
+	assert(heavy.Strength == "Heavy", "heavily blurred when asked")
+	assert(list.BackgroundTransparency > 0 and list.BackgroundTransparency < dark, "and only slightly see-through")
+	local Plain, plainMade = loadTheme(false)
+	local plain = { BackgroundTransparency = 0 }
+	Plain.translucent(scope, plain, "Surface")
+	assert(#plainMade == 0 and plain.BackgroundTransparency < 0.1, "without blur, nearly opaque")
+end
+
+-- Classic, like old Adonis: every color of the other modes, and square corners except pills
+assert(table.find(Theme.Modes, "Classic"), "Classic is a mode")
+Theme.Mode:set("Dark")
+local darkSurface = Theme.color("Surface"):get()
+Theme.Mode:set("Classic")
+assert(Theme.color("Surface"):get() ~= darkSurface, "it has its own colors")
+for _, name in { "Selected", "Accent", "CodeKeyword", "IconTint", "Info" } do
+	assert(Theme.color(name):get() ~= nil, `it has {name}`)
+end
+assert(Theme.radius("Large").Offset == 0 and Theme.radius("Small").Offset == 0, "square corners")
+assert(Theme.radius("Full") == Theme.Radius.Full, "pills stay round")
+assert(Theme.transparency("Surface") == 0, "and it's opaque")
+Theme.Mode:set("Dark")
+assert(Theme.radius("Large") == Theme.Radius.Large, "rounded again in Dark")
 
 print("DexTheme: ok")
