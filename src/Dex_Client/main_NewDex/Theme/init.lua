@@ -152,4 +152,21 @@ function Theme.glass(scope, panel: GuiObject, color: string)
 	end
 end
 
+-- Menus in Dark and Light let this much of the blurred game through (none without UIBlur)
+local FROSTED_FILL = if blurSupported then 0.14 else 0
+
+--- Like glass, but blurred in every mode: menus are frosted in Dark and Light too, and in Glass they
+--- look like the other Glass panels.
+function Theme.frosted(scope, panel: GuiObject, color: string)
+	scope:Add(Theme.Mode:observe(function(mode)
+		panel.BackgroundTransparency = if mode == "Glass" then Theme.transparency(color) else FROSTED_FILL
+	end))
+	if blurSupported then
+		New(scope, BLUR_CLASS, {
+			Strength = (Enum :: any).UIBlurStrength.Heavy,
+			Parent = panel,
+		})
+	end
+end
+
 return Theme

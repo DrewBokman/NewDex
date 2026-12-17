@@ -290,6 +290,7 @@ modules.Theme = {
 		return 0
 	end,
 	glass = function() end,
+	frosted = function() end,
 }
 local function color(name: string)
 	return colors[name]:get()

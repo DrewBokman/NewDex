@@ -102,6 +102,20 @@ assert(blur.Enabled == true and panel.BackgroundTransparency > 0.1, "blur and se
 Theme.Mode:set("Light")
 assert(blur.Enabled == false and panel.BackgroundTransparency == 0, "blur off again after Glass")
 
+-- A frosted panel, like a menu, is blurred and a little see-through in every mode
+Theme.Mode:set("Dark")
+local menu = { BackgroundTransparency = 0 }
+Theme.frosted(scope, menu, "SurfaceRaised")
+local menuBlur = made[#made]
+assert(menuBlur.ClassName == "UIBlur" and menuBlur.Parent == menu, "frosted should add a UIBlur to the panel")
+assert(menuBlur.Enabled ~= false, "and keep it on")
+local frostedDark = menu.BackgroundTransparency
+assert(frostedDark > 0 and frostedDark < 0.3, "a little see-through in Dark")
+Theme.Mode:set("Light")
+assert(menu.BackgroundTransparency == frostedDark, "the same in Light")
+Theme.Mode:set("Glass")
+assert(menu.BackgroundTransparency == Theme.transparency("SurfaceRaised"), "and like other panels in Glass")
+
 -- Without UIBlur: Glass still works, nearly opaque, and nothing is created
 local Fallback, fallbackMade = loadTheme(false)
 assert(not Fallback.BlurSupported, "UIBlur shouldn't be found")
@@ -112,5 +126,9 @@ local plain = { BackgroundTransparency = 0 }
 Fallback.glass(scope, plain, "Surface")
 assert(#fallbackMade == 0, "no UIBlur without support")
 assert(plain.BackgroundTransparency == surface, "the panel still follows Glass")
+Fallback.Mode:set("Dark")
+local plainMenu = { BackgroundTransparency = 1 }
+Fallback.frosted(scope, plainMenu, "SurfaceRaised")
+assert(#fallbackMade == 0 and plainMenu.BackgroundTransparency == 0, "without blur, menus stay opaque")
 
 print("DexTheme: ok")
