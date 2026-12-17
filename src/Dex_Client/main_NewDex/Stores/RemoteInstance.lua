@@ -74,13 +74,8 @@ end
 --- description comes from ServerContext's describe
 function RemoteInstance.from(description: Description): RemoteInstance
 	local id = description[1]
-	local self: RemoteInstance? = registry[id]
-	if not self then
-		local new: RemoteInstance = setmetatable({ Id = id } :: any, RemoteInstance)
-		registry[id] = new
-		self = new
-	end
-	assert(self)
+	local self: RemoteInstance = registry[id] or setmetatable({ Id = id } :: any, RemoteInstance)
+	registry[id] = self
 	self.Name = description[2]
 	self.ClassName = description[3]
 	self.HasChildren = description[4]
