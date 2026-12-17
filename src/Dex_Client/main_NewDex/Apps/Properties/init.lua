@@ -70,6 +70,7 @@ return function(scope, content: Frame, context)
 		Placeholder = "Search properties",
 		Text = properties.Query,
 		Props = {
+			Name = "SearchField",
 			Position = UDim2.fromOffset(8, 4),
 			Size = UDim2.new(1, -16, 0, Theme.Control + 2),
 			Parent = content,
@@ -125,6 +126,7 @@ return function(scope, content: Frame, context)
 
 	local function openAttributeDialog(replaced)
 		Dialog(scope, overlay, {
+			Name = "AttributeDialog",
 			Title = if replaced then `Edit {replaced.Name}` else "Add attribute",
 			Fields = {
 				{ Key = "Name", Label = "Name", Default = if replaced then replaced.Name else "" },
@@ -200,6 +202,7 @@ return function(scope, content: Frame, context)
 		end,
 		OnAddTag = function()
 			Dialog(scope, overlay, {
+				Name = "TagDialog",
 				Title = "Add tag",
 				SubmitText = "Add",
 				Fields = { { Key = "Name", Label = "Tag" } },
@@ -241,6 +244,7 @@ return function(scope, content: Frame, context)
 			Row(rowScope, item, container, rowContext)
 		end,
 		Props = {
+			Name = "PropertyList",
 			Position = UDim2.fromOffset(0, TOOLBAR_HEIGHT),
 			Size = UDim2.new(1, 0, 1, -TOOLBAR_HEIGHT),
 			Parent = content,
@@ -251,6 +255,7 @@ return function(scope, content: Frame, context)
 		return if #items == 0 then -1 else #rows
 	end)
 	Label(scope, {
+		Name = "EmptyMessage",
 		Position = UDim2.fromOffset(16, TOOLBAR_HEIGHT + 16),
 		Size = UDim2.new(1, -32, 0, 40),
 		Text = State.computed(scope, { count, properties.Loading }, function(rows, loading)
@@ -269,6 +274,7 @@ return function(scope, content: Frame, context)
 	})
 
 	Label(scope, {
+		Name = "Notice",
 		BackgroundColor3 = Theme.color("SurfaceRaised"),
 		BackgroundTransparency = 0,
 		Position = UDim2.new(0, 0, 1, -NOTICE_HEIGHT),

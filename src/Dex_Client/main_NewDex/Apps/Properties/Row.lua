@@ -53,6 +53,7 @@ return function(scope, item, container, context)
 	local flashes = 0
 
 	New(scope, "Frame", {
+		Name = "Separator",
 		BackgroundColor3 = Theme.color("BorderSubtle"),
 		BackgroundTransparency = 0,
 		Position = UDim2.new(0, 0, 1, -1),
@@ -60,6 +61,7 @@ return function(scope, item, container, context)
 		Parent = container,
 	})
 	local headerBackground = New(scope, "Frame", {
+		Name = "HeaderBackground",
 		BackgroundColor3 = State.computed(scope, { Theme.Mode }, function(mode)
 			return Theme.color(headerColor(mode)):get()
 		end),
@@ -70,9 +72,10 @@ return function(scope, item, container, context)
 		Parent = container,
 	})
 	-- Above its background, below the arrow and the name
-	local header = New(scope, "TextButton", { Size = UDim2.new(1, 0, 1, -1), ZIndex = 2, Parent = container })
+	local header = New(scope, "TextButton", { Name = "Header", Size = UDim2.new(1, 0, 1, -1), ZIndex = 2, Parent = container })
 	Interaction(scope, header)
 	local action = New(scope, "TextButton", {
+		Name = "Action",
 		Font = Theme.Font,
 		Size = UDim2.new(1, 0, 1, -1),
 		TextColor3 = Theme.color("Accent"),
@@ -81,6 +84,7 @@ return function(scope, item, container, context)
 	})
 	Interaction(scope, action)
 	local arrow = New(scope, "TextButton", {
+		Name = "ExpandArrow",
 		Font = Theme.FontBold,
 		AnchorPoint = Vector2.new(0, 0.5),
 		Size = UDim2.fromOffset(20, 20),
@@ -90,8 +94,9 @@ return function(scope, item, container, context)
 		ZIndex = 3,
 		Parent = container,
 	})
-	local name = Label(scope, { ZIndex = 3, Parent = container })
+	local name = Label(scope, { Name = "PropertyName", ZIndex = 3, Parent = container })
 	local value = New(scope, "Frame", {
+		Name = "Value",
 		Position = UDim2.fromScale(0.5, 0),
 		Size = UDim2.new(0.5, 0, 1, -1),
 		Parent = container,
@@ -107,10 +112,11 @@ return function(scope, item, container, context)
 				properties:Write(row, newValue)
 			end
 		end,
-		Props = { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Parent = value },
+		Props = { Name = "Checkbox", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Parent = value },
 	})
 	-- Takes the clicks on the swatch, and shows a hover color around it
 	local swatchButton = New(scope, "TextButton", {
+		Name = "SwatchButton",
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 5, 0.5, 0),
 		Size = UDim2.fromOffset(22, 22),
@@ -119,6 +125,7 @@ return function(scope, item, container, context)
 	Corner(scope, swatchButton, "Small")
 	Interaction(scope, swatchButton)
 	local swatch = New(scope, "Frame", {
+		Name = "Swatch",
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		BackgroundTransparency = 0,
@@ -130,6 +137,7 @@ return function(scope, item, container, context)
 	Corner(scope, swatch, "Small", "Border")
 	local gradient = New(scope, "UIGradient", { Parent = swatch })
 	local field = New(scope, "TextBox", {
+		Name = "ValueField",
 		ClipsDescendants = true,
 		Font = Theme.Font,
 		PlaceholderColor3 = Theme.color("TextDisabled"),
@@ -137,11 +145,12 @@ return function(scope, item, container, context)
 		Parent = value,
 	})
 	-- Takes the clicks on values that open a menu, an editor or a pick, and shows a hover color behind them
-	local choice = New(scope, "TextButton", { Parent = value })
+	local choice = New(scope, "TextButton", { Name = "Choice", Parent = value })
 	Corner(scope, choice, "Small")
 	Interaction(scope, choice)
-	local choiceText = Label(scope, { ZIndex = 2, Parent = value })
+	local choiceText = Label(scope, { Name = "ChoiceText", ZIndex = 2, Parent = value })
 	local more = New(scope, "TextButton", {
+		Name = "MoreButton",
 		AnchorPoint = Vector2.new(1, 0.5),
 		Font = Theme.FontBold,
 		Position = UDim2.new(1, -4, 0.5, 0),
@@ -153,18 +162,21 @@ return function(scope, item, container, context)
 	Corner(scope, more, "Small")
 	Interaction(scope, more)
 	local play = New(scope, "TextButton", {
+		Name = "PlayButton",
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 6, 0.5, 0),
 		Size = UDim2.fromOffset(20, 20),
 		Parent = value,
 	})
-	local playIcon = Icon.new(scope, { Position = UDim2.fromOffset(2, 2), Parent = play })
+	local playIcon = Icon.new(scope, { Name = "PlayIcon", Position = UDim2.fromOffset(2, 2), Parent = play })
 	local timeline = New(scope, "TextButton", {
+		Name = "Timeline",
 		Position = UDim2.fromOffset(32, 0),
 		Size = UDim2.new(1, -82, 1, 0),
 		Parent = value,
 	})
 	local track = New(scope, "Frame", {
+		Name = "Track",
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundColor3 = Theme.color("Press"),
 		BackgroundTransparency = 0,
@@ -174,6 +186,7 @@ return function(scope, item, container, context)
 	})
 	Corner(scope, track, "Full")
 	local progress = New(scope, "Frame", {
+		Name = "Progress",
 		BackgroundColor3 = Theme.color("Accent"),
 		BackgroundTransparency = 0,
 		Size = UDim2.fromScale(0, 1),
@@ -181,6 +194,7 @@ return function(scope, item, container, context)
 	})
 	Corner(scope, progress, "Full")
 	local length = Label(scope, {
+		Name = "Length",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -8, 0, 0),
 		Size = UDim2.new(0, 38, 1, 0),

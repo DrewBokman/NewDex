@@ -15,7 +15,15 @@ return {
 		ShowDeprecated = false,
 		ShowHidden = false,
 		NumberRounding = 3,
-		ShowAttributes = false,
+		ShowAttributes = true,
 		MaxAttributes = 50,
+	},
+	ScriptEditor = {
+		SuggestWhileTyping = true,
+		InlineSuggestions = true, -- The suggestion shown faded after the caret, which Tab fills in
+		AutoEnd = true,
+		AutoCloseBrackets = true,
+		AutoCloseQuotes = true,
+		IndentGuides = true,
 	},
 }

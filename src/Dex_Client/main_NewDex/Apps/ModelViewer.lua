@@ -20,6 +20,7 @@ local function cloneModel(instance: Instance): Model?
 		clone = instance:Clone()
 	elseif instance:IsA("Model") then
 		clone = Instance.new("Model")
+		clone.Name = instance.Name
 		for _, child in instance:GetChildren() do
 			local copy = child:Clone()
 			if copy then
@@ -31,6 +32,7 @@ local function cloneModel(instance: Instance): Model?
 		return nil
 	end
 	local model = Instance.new("Model")
+	model.Name = "ViewedModel"
 	for _, descendant in clone:GetDescendants() do
 		if descendant:IsA("LuaSourceContainer") then
 			descendant:Destroy()
@@ -48,8 +50,9 @@ return function(scope, content: Frame, context)
 	local center, radius = Vector3.zero, 1
 	local drags = 0 -- Pointers held down on the viewer
 
-	local camera = New(scope, "Camera", { FieldOfView = FIELD_OF_VIEW })
+	local camera = New(scope, "Camera", { Name = "ViewerCamera", FieldOfView = FIELD_OF_VIEW })
 	local viewport = New(scope, "ViewportFrame", {
+		Name = "Viewport",
 		Ambient = Color3.fromRGB(170, 170, 170),
 		BackgroundTransparency = 1,
 		CurrentCamera = camera,
@@ -163,7 +166,7 @@ return function(scope, content: Frame, context)
 		})
 	end
 
-	local surface = New(scope, "TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
+	local surface = New(scope, "TextButton", { Name = "DragSurface", Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = content })
 	-- Each pointer rotates by how far it moved since its last move, and only while it's the only one down,
 	-- so two fingers pinching to zoom don't also turn the model
 	scope:Connect(surface.InputBegan, function(input)
@@ -195,23 +198,24 @@ return function(scope, content: Frame, context)
 		end
 	end)
 
-	local function button(text, offset, onActivated)
+	local function button(name, text, offset, onActivated)
 		IconButton(scope, {
 			OnActivated = onActivated,
-			Props = { Position = UDim2.new(1, offset, 0, 4), Text = text, ZIndex = 3, Parent = content },
+			Props = { Name = name, Position = UDim2.new(1, offset, 0, 4), Text = text, ZIndex = 3, Parent = content },
 		})
 	end
-	button("-", -84, function()
+	button("ZoomOutButton", "-", -84, function()
 		changeZoom(-2)
 	end)
-	button("+", -58, function()
+	button("ZoomInButton", "+", -58, function()
 		changeZoom(2)
 	end)
-	button("…", -32, function()
+	button("MenuButton", "…", -32, function()
 		openMenu(Input.pointer())
 	end)
 
 	Label(scope, {
+		Name = "Message",
 		Size = UDim2.fromScale(1, 1),
 		Text = message,
 		TextColor3 = Theme.color("TextMuted"),
@@ -219,6 +223,7 @@ return function(scope, content: Frame, context)
 		Parent = content,
 	})
 	Label(scope, {
+		Name = "Path",
 		Position = UDim2.new(0, 8, 1, -22),
 		Size = UDim2.new(1, -30, 0, 18),
 		Text = State.computed(scope, { viewed }, function(instance)
