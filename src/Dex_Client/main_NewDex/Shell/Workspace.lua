@@ -834,7 +834,7 @@ function Workspace:AddWindow(options)
 	table.insert(self._windows, window)
 
 	window.Frame = New(scope, "TextButton", {
-		Name = string.gsub(options.Title or "", " ", "") .. "Window",
+		Name = string.gsub(options.Title or "", "[^%w]", "") .. "Window",
 		BackgroundColor3 = Theme.color("Surface"),
 		BackgroundTransparency = 0,
 		Visible = false,

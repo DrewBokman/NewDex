@@ -19,6 +19,8 @@ local Players = game:GetService("Players")
 local VERSION = "NewDex 1.5.0"
 
 local AboutApp = require(script.Apps.About)
+local Changelog = require(script.Data.Changelog)
+local ChangelogApp = require(script.Apps.Changelog)
 local ClientAccess = require(script.Stores.ClientAccess)
 local ClickToSelect = require(script.Apps.Explorer.ClickToSelect)
 local ConsoleApp = require(script.Apps.Console)
@@ -341,6 +343,13 @@ local function start()
 			AboutApp(windowScope, content, { Version = VERSION, Credits = Credits })
 		end,
 	})
+	local changelogWindow = windows:AddWindow({
+		Title = "What's New",
+		Size = Vector2.new(380, 440),
+		Build = function(windowScope, content)
+			ChangelogApp(windowScope, content, { Releases = Changelog })
+		end,
+	})
 	for _, context in { client, server } do
 		scope:Add(propertiesWindow.Open:onChange(function()
 			context.Selection.Pick:set(nil)
@@ -377,6 +386,7 @@ local function start()
 		toApp("Model Viewer", modelWindow),
 		toApp("Settings", settingsWindow),
 		toApp("About", aboutWindow),
+		toApp("What's New", changelogWindow),
 	}
 
 	-- Asked before Dex unloads: each returns what would be lost, or nil

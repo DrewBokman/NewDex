@@ -9,8 +9,10 @@ reports its version as `NewDex.Version`.
 
 ### Added
 
-- A + shows on the Explorer row under the pointer. It opens the list of objects to insert into that instance.
-- Insert Object groups its classes by kind (Scripts, Parts and Models, GUI, Lights and Effects, and more), with the ones you insert most, or common ones, in Frequently Used at the top.
+- **What's New.** The Dex menu opens this changelog inside Dex, newest release first. Each release
+  folds open from its header.
+- **Insert from a row.** A + shows on the Explorer row under the pointer. It opens the list of objects to insert into that instance.
+- **Insert Object is grouped.** It groups its classes by kind (Scripts, Parts and Models, GUI, Lights and Effects, and more), with the ones you insert most, or common ones, in Frequently Used at the top.
 - **Beautify and Minify in the script editor.** Beautify lays the code out again: a statement per
   line, indented by its blocks, with even spacing, and long tables with an entry per line. Comments and
   blank lines between code stay. Minify takes out comments and spaces and gives local variables short
@@ -124,9 +126,9 @@ reports its version as `NewDex.Version`.
 
 ### Fixed
 
-- Enter picks a suggestion in the command bar without leaving a space after it, also where Enter types a line break before Dex sees the key.
-- The script editor and the command bar show the text cursor and the selected text again.
-- The arrow keys move through the Explorer without moving your character while the pointer is
+- **Enter in the command bar.** Enter picks a suggestion without leaving a space after it, also where Enter types a line break before Dex sees the key.
+- **The text cursor is back.** The script editor and the command bar show the text cursor and the selected text again.
+- **Arrow keys stay in the Explorer.** They move through the Explorer without moving your character while the pointer is
   over it, in games with Server Authority too.
 - **⌘ works on a Mac.** Dex's Ctrl shortcuts also take ⌘, so ⌘Z undoes and ⌘Y or ⇧⌘Z redoes in
   the script editor, ⌘A selects all, and ⌘C, ⌘X and ⌘V work in the Explorer.
