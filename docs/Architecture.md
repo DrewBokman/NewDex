@@ -14,17 +14,20 @@ src/                              NewDex (Script), starts Api
     CodeExecution.luau            runs code, checks syntax, keeps saved scripts
   Dex_Client/                     ScreenGui copied into a player's PlayerGui
     main_NewDex/                  LocalScript: the interface
-      Core/                       State, Scope, Batch, Signal, Window, New, ...
-      Theme/                      colors, fonts, motion
+      Core/                       State, Scope, Batch, Signal, Window, New, Highlighter, ...
+      Theme/                      colors, fonts, motion, sounds
       Components/                 buttons, fields, menus, dialogs, virtual lists, editors
-      Data/                       reflection from ReflectionService, icons, class order
+      Data/                       reflection from ReflectionService, icons, class order, credits,
+                                  and What's New's changelog (made from docs/Changelog.md)
       Stores/                     instance trees, selection, properties, logs, server access
       Actions/                    explorer actions for the client and server views
-      Shell/                      windows, docking, launcher, loading screen
-      Apps/                       Explorer, Properties, Console, Model Viewer, Settings, About
+      Shell/                      windows, docking, snapping, launcher, loading screen, goodbye
+      Apps/                       Explorer, Properties, Console, Model Viewer, Settings, About,
+                                  What's New
       Extensions/
         CodeExecution/            command bar, script editor, Lumen
         RemoteSpy/                Remote Spy window, store, Format (shared with the server)
+scripts/                          lune run scripts/changelog: What's New's data from the changelog
 tests/                            Lune tests
 ```
 

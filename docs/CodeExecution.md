@@ -42,16 +42,29 @@ Each run gets its own globals: assigning a global doesn't change NewDex or other
 - Highlighting, a linter for unknown and deprecated globals, unused locals and unbalanced
   blocks, and autocomplete for globals, instance members and enums.
 - Syntax errors from the compiler show as you type.
-- The Script Editor has undo and redo (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z). Tab and Shift+Tab
-  indent and outdent the selected lines.
+- Inline suggestions: the selected suggestion shows faded after the caret, and Tab or Enter fills
+  it in. Suggestions you pick often come first.
+- Auto close: `(`, `[`, `{` and quotes close themselves, and Enter after `then`, `do`,
+  `function()` or `repeat` adds the `end` or `until`. Enter in a `for`, `while` or `if` line that's
+  missing its `do` or `then` adds it. Picking a function adds its `()`.
+- **Beautify** lays code out again, a statement per line with even spacing. **Minify** takes out
+  comments and spaces and shortens local names. Both understand Luau's types and if-expressions,
+  and Ctrl+Z undoes them.
+- Indent guides, and Backspace that erases a whole indent and speeds up when held.
+- Code of any length is colored: past 20,000 characters, the lines in view as you scroll.
+- Each of these can be turned off in Settings → Script editor.
+- The Script Editor has undo and redo (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z, or ⌘ on a Mac). Tab and
+  Shift+Tab indent and outdent the selected lines.
 - The command bar shows whether code runs on the client or the server. Pasting several lines into
   it opens them in the Script Editor.
 - The command bar keeps a history of 50 commands, browsed with Up and Down. What you were typing
   is kept while you browse.
-- What you run, and why a run failed, are written to the Console log of where the code ran.
+- What you run, and why a run failed, are written to the Console log of where the code ran. An
+  instance your code prints shows as its path, which selects it in the Explorer when clicked.
 - Saved scripts: up to 100 scripts of 100,000 characters each, 1,000,000 characters in all. They
   are kept on the server until you leave and aren't saved between sessions. Unsaved code in the
-  Script Editor is carried over when Dex is given again, and **Unload Dex** warns about it.
+  Script Editor is carried over when Dex is given again, and **Unload Dex** warns about it. The list
+  of saved scripts can be hidden with ‹ and resized from its edge.
 
 ## Why Lumen
 

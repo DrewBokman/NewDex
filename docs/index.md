@@ -30,7 +30,8 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
     ---
 
     A virtualized tree that stays fast on very large games. It has cancellable search,
-    drag to reparent, click to select in the world, and keyboard shortcuts.
+    drag to reparent, box selection, click to select in the world and your UI, keyboard
+    shortcuts, and a + on each row to insert objects.
 
 -   :material-server:{ .lg } **Server view**
 
@@ -59,8 +60,9 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
 
     ---
 
-    A command bar and script editor with highlighting, linting and autocomplete. Code runs on
-    the server or your client, compiled by Lumen, so modern Luau works without `LoadStringEnabled`.
+    A command bar and script editor with highlighting, linting, inline suggestions, auto close,
+    Beautify and Minify. Code runs on the server or your client, compiled by Lumen, so modern Luau
+    works without `LoadStringEnabled`.
 
     [:octicons-arrow-right-24: Code execution](CodeExecution.md)
 

@@ -18,14 +18,15 @@ that it works on its own. It does not need Adonis or any other admin system.
 
 | | |
 |---|---|
-| **Explorer** | Virtualized tree that stays fast on very large games. Search runs in chunks you can cancel. Has drag-to-reparent, click-to-select in the world, keyboard shortcuts, and insert, group, ungroup and duplicate. |
+| **Explorer** | Virtualized tree that stays fast on very large games. Search runs in chunks you can cancel. Has drag-to-reparent, box selection, click-to-select in the world and in your UI, keyboard shortcuts, and group, ungroup and duplicate. A + on the hovered row inserts objects from a list grouped by kind, with the ones you use most at the top. Services Studio hides are folded away. |
 | **Server view** | Switch between Client and Server. The server view browses, searches and edits instances that never replicate, such as ServerStorage and ServerScriptService. |
 | **Properties** | Edits every property type, with color, BrickColor and sequence editors, attributes and CollectionService tags. Edits apply to the whole selection. |
-| **Console** | Client and server output, with type filters and search. |
+| **Console** | Client and server output, with type filters and search. Instances your code prints link to the Explorer. |
 | **Remote Spy** | Every RemoteEvent call clients send to the server, and every call the server sends to you. Arguments are shown as Luau, with code that makes the same call again. |
-| **Code execution** | Command bar and script editor with highlighting, linting, autocomplete and saved scripts. Runs code on the server or on your client, compiled by [Lumen](https://github.com/DrewBokman/Lumen), so modern Luau works even with `LoadStringEnabled` off. |
+| **Code execution** | Command bar and script editor with highlighting, linting, autocomplete with inline suggestions, auto close, Beautify and Minify, and saved scripts. Runs code on the server or on your client, compiled by [Lumen](https://github.com/DrewBokman/Lumen), so modern Luau works even with `LoadStringEnabled` off. |
 | **Model Viewer** | Shows any model in a viewport you can rotate. |
-| **Themes** | Dark, Light, and Glass: see-through panels that blur the game behind them with Roblox's `UIBlur`. Switch in Settings or the Dex menu. |
+| **Themes** | Dark, Light, Glass (see-through panels that blur the game behind them with Roblox's `UIBlur`) and Classic, with the colors of Moon's original Dex. Switch in Settings or the Dex menu. |
+| **Windows** | Dock to either side, float, snap to the screen and to each other, and resize from any edge. Soft Roblox UI sounds, which games can change or turn off. What's New shows the changelog inside Dex. |
 | **Ranks** | Decide who gets Dex, the Remote Spy and code execution: by user id, group role, game ownership, Studio, or your own function. |
 
 ## Screenshots
@@ -130,11 +131,15 @@ selene generate-roblox-std
 ```
 
 ```bash
-selene src module adonis
+selene src module adonis scripts
 ```
 
 ```bash
 for test in tests/*.spec.luau; do lune run "$test"; done
+```
+
+```bash
+lune run scripts/changelog
 ```
 
 `default.project.json` builds the model you install. `module.project.json` builds NewDex as a
@@ -144,7 +149,12 @@ with NewDex in ServerScriptService, which you can also serve with `rojo serve pl
 The Lune tests check modules that run outside Roblox, some of them on fake instances: permissions,
 the server's actions, sessions and server view, the Remote Spy formatter and queue, code execution
 with Lumen, Dex's layers, its stores and actions, windows, components and list windowing, and the
-script editor's lexer, linter and completion. They don't replace a play test in Studio.
+script editor's lexer, linter, completion and formatter, sounds, and the changelog. They don't replace a play test
+in Studio.
+
+What's New in Dex is made from [docs/Changelog.md](docs/Changelog.md). Edit the changelog only: CI
+updates `Data/Changelog.lua` on main, and `lune run scripts/changelog` updates it locally to see a
+change in Studio first.
 
 ## Credits and license
 

@@ -9,7 +9,7 @@ NewDex is the rebuilt Dex, taken out of Adonis.
 | | Old Dex | NewDex |
 |---|---|---|
 | Needs | Adonis | Nothing; drop it into ServerScriptService |
-| Source | One model file; a 5,783-line `Lib` module | About 60 small modules in layers, with tests |
+| Source | One model file; a 5,783-line `Lib` module | About 110 small modules in layers, with tests |
 | Server | Write-only actions | Server view: browse, search and inspect instances that don't replicate |
 | Console | None | Client and server output, filters, search |
 | Model viewer | Moved the camera to the object | Rotatable viewport |
@@ -50,7 +50,14 @@ NewDex is the rebuilt Dex, taken out of Adonis.
   Selection**.
 - Deleting asks first when it includes players, more than 10 instances, or anything in the
   server view.
-- Click-to-select also works in the server view, and tapping a part selects it on touch screens.
+- Click-to-select also works in the server view, on the game's own UI, and by tapping a part on
+  touch screens.
+- Box selection: drag from empty space, or from the blank part of a row, to select the rows it
+  covers.
+- A + on the hovered row inserts an object into it. Insert Object groups classes by kind, with the
+  ones you use most at the top.
+- Services Studio's Explorer hides, and internal objects, fold under a Hidden services row.
+  Searches still find them.
 
 ## Properties
 
@@ -88,10 +95,14 @@ else only the server has, with limits so one request can't stall the server.
 - **Remote Spy**: see [RemoteSpy.md](RemoteSpy.md).
 - **Code execution**: see [CodeExecution.md](CodeExecution.md).
 - **Launcher** listing every window, with Unload Dex.
-- **Windows** dock left or right, snap to edges, float and resize.
+- **Windows** dock left or right, float, snap to the screen and each other, and resize from any
+  edge.
+- **Sounds** from Roblox's own UI sounds, which games can change or turn off.
+- **What's New** shows the changelog inside Dex.
 - **Glass theme:** the dark colors on see-through windows, menus and dialogs, with Roblox's
   `UIBlur` blurring the game behind them. Switch with Settings → Theme or the Dex menu. On a
   client without `UIBlur`, the panels stay almost opaque so text is still readable.
+- **Classic theme** with the exact colors of Moon's original Dex and square corners.
 
 ## Taken out of Adonis
 
@@ -103,7 +114,7 @@ else only the server has, with limits so one request can't stall the server.
 
 ## Removed or not carried over
 
-- Per-color theme editing. NewDex has Dark, Light and Glass modes.
+- Per-color theme editing. NewDex has Dark, Light, Glass and Classic themes.
 - "View Description" (class summaries from the embedded metadata).
 - "Call Function" in the server view, and the server's `callfunction` and `callremote`. This is
   deliberate, see [Security](#security).
