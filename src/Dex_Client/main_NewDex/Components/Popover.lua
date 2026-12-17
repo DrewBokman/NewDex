@@ -32,6 +32,7 @@ return function(parentScope, overlay: ScreenGui, options)
 	local fit = fitScale(size, screen)
 
 	local blocker = New(scope, "TextButton", {
+		Name = options.Name or "Popover",
 		BackgroundColor3 = Color3.new(),
 		BackgroundTransparency = 1,
 		Modal = true, -- Frees the mouse in first person and shift lock
@@ -40,12 +41,14 @@ return function(parentScope, overlay: ScreenGui, options)
 	})
 	-- Placed by its center, and scaled down when the panel doesn't fit the screen
 	local holder = New(scope, "Frame", {
+		Name = "Holder",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Size = UDim2.fromOffset(size.X, size.Y),
 		Parent = blocker,
 	})
 	local fitter = New(scope, "UIScale", { Scale = fit, Parent = holder })
 	local panel = New(scope, "TextButton", {
+		Name = "Panel",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundColor3 = Theme.color("Surface"),
 		BackgroundTransparency = 0,
@@ -97,6 +100,7 @@ return function(parentScope, overlay: ScreenGui, options)
 	end
 
 	local header = New(scope, "TextButton", {
+		Name = "TitleBar",
 		Size = UDim2.new(1, 0, 0, HEADER),
 		Parent = panel,
 		On = {
@@ -111,6 +115,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		},
 	})
 	Label(scope, {
+		Name = "Title",
 		Font = Theme.FontBold,
 		Position = UDim2.fromOffset(14, 0),
 		Size = UDim2.new(1, -28, 1, 0),
@@ -118,6 +123,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		Parent = header,
 	})
 	local body = New(scope, "Frame", {
+		Name = "Body",
 		Position = UDim2.fromOffset(0, HEADER),
 		Size = UDim2.fromOffset(options.Size.X, options.Size.Y),
 		Parent = panel,
@@ -133,6 +139,7 @@ return function(parentScope, overlay: ScreenGui, options)
 					end
 				end,
 				Props = {
+					Name = `{text}Button`,
 					AnchorPoint = Vector2.new(anchor, 1),
 					Position = UDim2.new(anchor, x, 1, -12),
 					Text = text,

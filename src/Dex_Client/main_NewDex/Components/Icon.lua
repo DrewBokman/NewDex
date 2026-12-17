@@ -50,6 +50,7 @@ end
 --- Creates an empty icon. Props are applied to its ImageLabel.
 function Icon.new(scope, props): ImageLabel
 	local merged = {
+		Name = "Icon",
 		ImageColor3 = Theme.color("IconTint"),
 		ImageRectSize = Vector2.new(Icon.Size, Icon.Size),
 		Size = UDim2.fromOffset(Icon.Size, Icon.Size),

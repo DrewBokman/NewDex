@@ -3,6 +3,7 @@
 local Corner = require(script.Parent.Corner)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local Sounds = require(script.Parent.Parent.Theme.Sounds)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
@@ -27,6 +28,7 @@ return function(scope, options): TextButton
 	end
 
 	local props = {
+		Name = options.Name or "Checkbox",
 		BackgroundTransparency = State.computed(scope, dependencies, function(checked, isDisabled)
 			return if isDisabled and not checked then 0.5 else 0
 		end),
@@ -59,11 +61,17 @@ return function(scope, options): TextButton
 	scale = New(scope, "UIScale", { Parent = button })
 	-- Takes the clicks and taps: it covers the box and a little around it
 	New(scope, "TextButton", {
+		Name = "HitArea",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.new(1, REACH.X * 2, 1, REACH.Y * 2),
 		Parent = button,
-		On = { Activated = toggle },
+		On = {
+			Activated = function()
+				Sounds.play("Toggle")
+				toggle()
+			end,
+		},
 	})
 	return button
 end

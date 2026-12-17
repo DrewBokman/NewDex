@@ -3,6 +3,7 @@
 local Corner = require(script.Parent.Corner)
 local Interaction = require(script.Parent.Interaction)
 local New = require(script.Parent.Parent.Core.New)
+local Sounds = require(script.Parent.Parent.Theme.Sounds)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
@@ -29,11 +30,19 @@ return function(scope, options): TextButton
 		variant.Press = shade(scope, variant.Base, variant.PressShade)
 	end
 	local props = {
+		Name = options.Name or "Button",
 		Font = Theme.Font,
 		Size = UDim2.fromOffset(80, Theme.Control),
 		TextColor3 = Theme.color(variant.Text),
 		TextSize = Theme.Text.Body,
-		On = { Activated = options.OnActivated },
+		On = {
+			Activated = function(...)
+				Sounds.play("Click")
+				if options.OnActivated then
+					options.OnActivated(...)
+				end
+			end,
+		},
 	}
 	for property, value in options.Props or {} do
 		props[property] = value

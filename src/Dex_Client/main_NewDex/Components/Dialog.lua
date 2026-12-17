@@ -31,6 +31,7 @@ return function(parentScope, overlay: ScreenGui, options)
 	end
 
 	local blocker = New(scope, "TextButton", {
+		Name = options.Name or "Dialog",
 		BackgroundColor3 = Color3.new(),
 		BackgroundTransparency = 1,
 		Modal = true, -- Frees the mouse in first person and shift lock
@@ -38,6 +39,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		Parent = overlay,
 	})
 	local panel = New(scope, "Frame", {
+		Name = "Panel",
 		Active = true,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		AutomaticSize = Enum.AutomaticSize.Y,
@@ -81,8 +83,9 @@ return function(parentScope, overlay: ScreenGui, options)
 		props.Parent = panel
 		return component(scope, props)
 	end
-	local function wrapped(text, color, visible)
+	local function wrapped(name, text, color, visible)
 		return add(Label, {
+			Name = name,
 			AutomaticSize = Enum.AutomaticSize.Y,
 			Size = UDim2.fromScale(1, 0),
 			Text = text,
@@ -94,19 +97,21 @@ return function(parentScope, overlay: ScreenGui, options)
 	end
 
 	add(Label, {
+		Name = "Title",
 		Font = Theme.FontBold,
 		Size = UDim2.new(1, 0, 0, 20),
 		Text = options.Title,
 		TextSize = Theme.Text.Title,
 	})
 	if options.Message then
-		wrapped(options.Message, "TextMuted", true)
+		wrapped("Message", options.Message, "TextMuted", true)
 	end
 
 	if options.Code then
 		local area = add(function(_, props)
 			return New(scope, "ScrollingFrame", props)
 		end, {
+			Name = "CodeArea",
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			BackgroundColor3 = Theme.color("Field"),
 			BackgroundTransparency = 0,
@@ -117,6 +122,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		-- Read-only, but selectable so the code can be copied
 		local codeBox: TextBox
 		codeBox = New(scope, "TextBox", {
+			Name = "CodeBox",
 			AutomaticSize = Enum.AutomaticSize.Y,
 			ClearTextOnFocus = false,
 			Font = Enum.Font.Code,
@@ -165,7 +171,7 @@ return function(parentScope, overlay: ScreenGui, options)
 	end
 
 	for index, field in options.Fields or {} do
-		add(Label, { Size = UDim2.new(1, 0, 0, 16), Text = field.Label, TextColor3 = Theme.color("TextMuted") })
+		add(Label, { Name = `{field.Key}Label`, Size = UDim2.new(1, 0, 0, 16), Text = field.Label, TextColor3 = Theme.color("TextMuted") })
 		order += 1
 		if field.Choices then
 			local choice = State.value(field.Default or field.Choices[1])
@@ -173,6 +179,7 @@ return function(parentScope, overlay: ScreenGui, options)
 			local button
 			button = Button(scope, {
 				Props = {
+					Name = `{field.Key}Choice`,
 					LayoutOrder = order,
 					Parent = panel,
 					Size = UDim2.new(1, 0, 0, Theme.Control),
@@ -208,7 +215,7 @@ return function(parentScope, overlay: ScreenGui, options)
 			local _, box = TextField(scope, {
 				Placeholder = field.Placeholder,
 				Text = text,
-				Props = { LayoutOrder = order, Parent = panel, Size = UDim2.new(1, 0, 0, Theme.Control) },
+				Props = { Name = `{field.Key}Field`, LayoutOrder = order, Parent = panel, Size = UDim2.new(1, 0, 0, Theme.Control) },
 				OnSubmit = function(_, enterPressed)
 					if enterPressed then
 						submit()
@@ -225,14 +232,14 @@ return function(parentScope, overlay: ScreenGui, options)
 		end
 	end
 
-	local failureLabel = wrapped(failure, "Danger", false)
+	local failureLabel = wrapped("Error", failure, "Danger", false)
 	scope:Add(failure:observe(function(message)
 		failureLabel.Visible = message ~= ""
 	end))
 
 	local footer = add(function(_, props)
 		return New(scope, "Frame", props)
-	end, { Size = UDim2.new(1, 0, 0, Theme.Control) })
+	end, { Name = "Footer", Size = UDim2.new(1, 0, 0, Theme.Control) })
 	New(scope, "UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Right,
@@ -241,6 +248,7 @@ return function(parentScope, overlay: ScreenGui, options)
 	})
 	Button(scope, {
 		Props = {
+			Name = "CancelButton",
 			LayoutOrder = 1,
 			Parent = footer,
 			Text = options.OnSubmit and "Cancel" or "Close",
@@ -255,6 +263,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		Button(scope, {
 			Variant = "Primary",
 			Props = {
+				Name = "SubmitButton",
 				LayoutOrder = 2,
 				Parent = footer,
 				Text = State.computed(scope, { busy }, function(isBusy)

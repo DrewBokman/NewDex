@@ -52,6 +52,7 @@ return function(parentScope, overlay: ScreenGui, current: BrickColor?, onApply: 
 	filter()
 
 	Popover(parentScope, overlay, {
+		Name = "BrickColorEditor",
 		Title = "BrickColor",
 		Size = Vector2.new(COLUMNS * CELL + 34, 270),
 		OnApply = function()
@@ -64,6 +65,7 @@ return function(parentScope, overlay: ScreenGui, current: BrickColor?, onApply: 
 				Placeholder = "Search by name or number",
 				Text = query,
 				Props = {
+					Name = "SearchField",
 					Position = UDim2.fromOffset(14, 0),
 					Size = UDim2.new(1, -28, 0, Theme.Control),
 					Parent = body,
@@ -75,6 +77,7 @@ return function(parentScope, overlay: ScreenGui, current: BrickColor?, onApply: 
 				CreateRow = function(rowScope, item, container)
 					for column = 1, COLUMNS do
 						local cell = New(rowScope, "TextButton", {
+							Name = `Cell{column}`,
 							BackgroundTransparency = 0,
 							Position = UDim2.fromOffset((column - 1) * CELL + 3, 3),
 							Size = UDim2.fromOffset(CELL - 6, CELL - 6),
@@ -102,6 +105,7 @@ return function(parentScope, overlay: ScreenGui, current: BrickColor?, onApply: 
 					end
 				end,
 				Props = {
+					Name = "Colors",
 					Position = UDim2.fromOffset(14, 32),
 					Size = UDim2.new(1, -22, 1, -60),
 					Parent = body,
@@ -131,6 +135,7 @@ return function(parentScope, overlay: ScreenGui, current: BrickColor?, onApply: 
 				end)
 			end
 			Label(scope, {
+				Name = "ChosenName",
 				Position = UDim2.new(0, 14, 1, -22),
 				Size = UDim2.new(1, -28, 0, 20),
 				Text = State.computed(scope, { chosen }, function(color)

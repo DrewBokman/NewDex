@@ -57,6 +57,8 @@ end
 
 local EVENTS = {
 	Activated = true,
+	MouseButton2Click = true,
+	TouchLongPress = true,
 	FocusLost = true,
 	Focused = true,
 	InputBegan = true,
@@ -77,6 +79,9 @@ local function instance(className: string)
 	local values = { ClassName = className, Visible = true, ZIndex = 1, AnchorPoint = Vector2.new(0, 0) }
 	if className == "ScrollingFrame" then
 		values.CanvasPosition = Vector2.new(0, 0)
+	end
+	if className == "TextLabel" then
+		values.TextBounds = Vector2.new(40, 14)
 	end
 	local signals = {}
 	local object = {}
@@ -176,7 +181,7 @@ local tree = {
 		},
 	},
 	Core = { Batch = "Batch", Input = "Input", New = "New", Sequence = "Sequence", State = "State", Window = "Window" },
-	Theme = { Motion = "Motion" },
+	Theme = { Motion = "Motion", Sounds = "Sounds" },
 }
 tree.Components.Parent = tree
 tree.Components.Editors.Parent = tree.Components
@@ -240,9 +245,20 @@ modules.Input = {
 	drag = function(_, _, onMove, onEnd)
 		table.insert(drags, { Move = onMove, End = onEnd })
 	end,
+	-- Dex's guis ignore the inset, so offsets in them start above AbsolutePosition's space
+	toOffset = function(parent, position)
+		return Vector2.new(position.X, position.Y) - (parent.AbsolutePosition or Vector2.new(0, 0))
+	end,
 }
 
 -- Applies everything right away, like Motion does with animations off
+-- Records the sounds played, by name
+modules.Sounds = {
+	Played = {},
+	play = function(name)
+		table.insert(modules.Sounds.Played, name)
+	end,
+}
 modules.Motion = {
 	Enabled = State.value(true),
 	Fast = {},
@@ -381,6 +397,23 @@ local function blockerAfter(start: number, overlay)
 	return find(function(object)
 		return object.ClassName == "TextButton" and object.Parent == overlay
 	end, start)
+end
+
+-- Menus open at the pointer although Dex's guis start above it, under Roblox's top bar
+do
+	local overlay = overlayOf(Vector2.new(1280, 756))
+	overlay.AbsolutePosition = Vector2.new(0, -36) -- Ignores the inset
+	local start = #made
+	modules.Menu.open(Scope.new(), overlay, {
+		Items = { { Text = "Copy", OnActivated = function() end } },
+		Position = Vector2.new(100, 200), -- Where the pointer is, in AbsolutePosition's space
+	})
+	local blocker = blockerAfter(start, overlay)
+	local panel = find(function(object)
+		return object.ClassName == "TextButton" and object.Parent == blocker
+	end, start)
+	assert(panel.Position == UDim2.fromOffset(100, 236), `the menu opens at the pointer ({panel.Position})`)
+	modules.Menu.close()
 end
 
 -- Popover: a tall editor fits a short phone screen, so Apply can be reached, and it dims the game
@@ -906,6 +939,119 @@ do
 		return object.ClassName == "TextButton" and isInside(object, list) and object.Visible and object.Parent.Visible
 	end)
 	assert(#shown == 1 and shown[1].BackgroundColor3 == chosen.Color, `searching by number finds it ({#shown})`)
+end
+
+-- The About window shows the credits it's given, from Data/Credits
+do
+	local Credits = Helpers.load(`{ROOT}Data/Credits.lua`, {})
+	local About = load("Apps/About", { Parent = tree })
+	local content = instance("Frame")
+	content.Size = UDim2.fromOffset(340, 400)
+	About(Scope.new(), content, { Version = "NewDex 1.1.1", Credits = Credits })
+	local function shows(text: string): boolean
+		return find(function(object)
+			return object.ClassName == "TextLabel" and object.Text == text
+		end) ~= nil
+	end
+	assert(shows("NewDex 1.1.1"), "the version")
+	assert(shows("DrewBokman") and shows("Moon") and shows("xs4u"), "everyone in the credits")
+	assert(shows("REMADE BY") and shows("ORIGINAL DEX"), "the sections")
+	assert(shows(Credits[1].People[1][2]), "and what they did")
+end
+
+-- Explorer rows: a click's selection grows out from where the row was pressed
+do
+	local explorerFolder = { Parent = { Parent = tree } }
+	modules.Motion.isActive = function()
+		return true
+	end
+	local Row = load("Apps/Explorer/Row", explorerFolder)
+	local part = { Name = "Part", ClassName = "Part" }
+	local selected = State.value({})
+	local selection = {
+		Items = selected,
+		Has = function(_, instance)
+			return table.find(selected:get(), instance) ~= nil
+		end,
+	}
+	local container = instance("Frame")
+	container.Size = UDim2.fromOffset(200, 24)
+	container.Position = UDim2.fromOffset(0, 0)
+	local item = State.value(nil)
+	local neighbors = {} -- Which rows next to it are selected, by offset
+	Row(Scope.new(), item, container, {
+		Tree = {
+			HasChildren = function()
+				return false
+			end,
+			Watch = function() end,
+			IsDisabled = function()
+				return false
+			end,
+		},
+		Selection = selection,
+		Draft = {},
+		Renaming = State.value(nil),
+		DropTarget = State.value(nil),
+		OnPressed = function() end,
+		OnSelected = function() end,
+		OnMenu = function() end,
+		OnRenamed = function() end,
+		NeighborSelected = function(_, offset)
+			return neighbors[offset] == true
+		end,
+	})
+	item:set({ Instance = part, Depth = 1, Expanded = false })
+	local row = find(function(object)
+		return object.ClassName == "TextButton" and object.Parent == container
+	end)
+	local ripple = find(function(object)
+		return object.ClassName == "Frame" and object.Parent == row and object.ZIndex == 0 and object.AnchorPoint.X == 0.5
+	end)
+	local fill = find(function(object)
+		return object.ClassName == "Frame" and object.Parent == row and object.ZIndex == 0 and object.AnchorPoint.X == 0
+	end)
+	assert(ripple and not ripple.Visible, "no ripple before a click")
+
+	-- Hold the animation, to see where it starts and ends
+	local to, held = modules.Motion.to, nil
+	modules.Motion.to = function(object, info, properties, onDone)
+		if object == ripple then
+			held = { Properties = properties, Done = onDone }
+			return
+		end
+		to(object, info, properties, onDone)
+	end
+	-- The row is 4 pixels in, so a press at 50, 10 is at 46, 10 in it
+	row.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(50, 10) })
+	selected:set({ part })
+	assert(ripple.Visible and ripple.Position == UDim2.fromOffset(46, 10), `it starts at the press ({ripple.Position})`)
+	assert(ripple.Size == UDim2.fromOffset(0, 0), "as a point")
+	-- A circle that reaches the farthest corner, 146 across and 14 down
+	local diameter = math.ceil(2 * Vector2.new(146, 14).Magnitude)
+	assert(held and held.Properties.Size == UDim2.fromOffset(diameter, diameter), "and grows in a circle past every corner")
+	assert(not fill.Visible, "the selection waits")
+	held.Done()
+	assert(not ripple.Visible and fill.Visible, "then takes over")
+
+	-- Selecting with the keyboard has no press to grow from
+	selected:set({})
+	held = nil
+	selected:set({ part })
+	assert(held == nil and not ripple.Visible and fill.Visible, "keyboard selection shows at once")
+	modules.Motion.to = to
+
+	-- Next to other selected rows, the selection reaches past the shared edge, so the row clips its corners
+	assert(fill.Position == UDim2.fromOffset(0, 0) and fill.Size == UDim2.new(1, 0, 1, 0), "alone: rounded all round")
+	neighbors[1] = true
+	selected:set({ part, "below" })
+	assert(fill.Position == UDim2.fromOffset(0, 0) and fill.Size == UDim2.new(1, 0, 1, 8), "square only at the bottom")
+	neighbors[-1], neighbors[1] = true, nil
+	selected:set({ part, "above" })
+	assert(fill.Position == UDim2.fromOffset(0, -8) and fill.Size == UDim2.new(1, 0, 1, 8), "square only at the top")
+	neighbors[1] = true
+	selected:set({ part, "above", "below" })
+	assert(fill.Position == UDim2.fromOffset(0, -8) and fill.Size == UDim2.new(1, 0, 1, 16), "square at both")
 end
 
 print("Components: all passed")

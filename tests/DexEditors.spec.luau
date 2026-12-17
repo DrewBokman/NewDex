@@ -1,6 +1,6 @@
 -- Run with `lune run Tests/DexEditors.spec.luau` from the repository root.
 -- Checks the parts of Dex's editors that don't need Roblox.
-local Highlighter = require("../src/Dex_Client/main_NewDex/Extensions/CodeExecution/Luau/Highlighter")
+local Highlighter = require("../src/Dex_Client/main_NewDex/Core/Highlighter")
 local Sequence = require("../src/Dex_Client/main_NewDex/Core/Sequence")
 
 -- Highlighter: nothing is lost, whatever the code, and it ends
@@ -52,6 +52,14 @@ local formatted = Highlighter.format('x = "<b>" -- &', { String = "00ff00" })
 assert(not string.find(formatted, "<b>", 1, true), "rich text is escaped")
 assert(string.find(formatted, '<font color="#00ff00">&quot;&lt;b&gt;&quot;</font>', 1, true), "strings are colored")
 assert(string.find(formatted, "&amp;", 1, true), "ampersands are escaped")
+
+-- Long code is colored from a byte on: what's before is read, not shown, so a comment open there still colors
+local code = "--[[ open\nstill ]] x = 1"
+local from = string.find(code, "still", 1, true)
+local part = Highlighter.format(code, { Comment = "888888", Number = "ff0000" }, nil, from)
+assert(not string.find(part, "open", 1, true), "the text before is left out")
+assert(string.find(part, '^<font color="#888888">still %]%]</font>'), `the rest of the comment is colored ({part})`)
+assert(string.find(part, '<font color="#ff0000">1</font>', 1, true), "and so is what follows")
 
 -- Sequence
 local points = Sequence.normalize({ { Time = 0.8, Value = 3 }, { Time = 0.1, Value = 1 }, { Time = 0.5, Value = 2 } })

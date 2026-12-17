@@ -6,8 +6,12 @@ local Theme = require(script.Parent.Parent.Theme)
 --- options: Label, LabelWidth, Value (State), Decimals, Editable (see TextField), OnChanged(number), Props
 return function(scope, options): Frame
 	local container = New(scope, "Frame", options.Props)
+	if not (options.Props and options.Props.Name) then
+		container.Name = options.Name or "NumberField"
+	end
 	local width = options.LabelWidth or 16
 	Label(scope, {
+		Name = "Label",
 		Size = UDim2.new(0, width, 1, 0),
 		Text = options.Label,
 		TextColor3 = Theme.color("TextMuted"),
@@ -28,6 +32,7 @@ return function(scope, options): Frame
 	_, box = TextField(scope, {
 		Editable = options.Editable,
 		Props = {
+			Name = "ValueField",
 			Position = UDim2.fromOffset(width + 4, 0),
 			Size = UDim2.new(1, -width - 4, 1, 0),
 			Parent = container,

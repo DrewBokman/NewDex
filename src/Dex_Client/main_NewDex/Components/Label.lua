@@ -4,6 +4,7 @@ local Theme = require(script.Parent.Parent.Theme)
 
 return function(scope, props): TextLabel
 	local merged = {
+		Name = "Label",
 		Font = Theme.Font,
 		TextColor3 = Theme.color("Text"),
 		TextSize = Theme.Text.Body,

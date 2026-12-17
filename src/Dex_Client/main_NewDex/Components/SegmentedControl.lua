@@ -7,6 +7,7 @@ local Theme = require(script.Parent.Parent.Theme)
 --- options: Choices, Value (State), OnSelected(choice), Props
 return function(scope, options): Frame
 	local container = New(scope, "Frame", {
+		Name = options.Name or "SegmentedControl",
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
 	})
@@ -20,6 +21,7 @@ return function(scope, options): Frame
 		return UDim2.new(width * ((table.find(options.Choices, choice) or 1) - 1), 2, 0, 2)
 	end
 	local thumb = New(scope, "Frame", {
+		Name = "Thumb",
 		BackgroundColor3 = Theme.color("Accent"),
 		BackgroundTransparency = 0,
 		Position = thumbPosition(options.Value:get()),
@@ -33,6 +35,7 @@ return function(scope, options): Frame
 
 	for index, choice in options.Choices do
 		New(scope, "TextButton", {
+			Name = `{choice}Choice`,
 			Font = Theme.FontBold,
 			Position = UDim2.fromScale(width * (index - 1), 0),
 			Size = UDim2.fromScale(width, 1),

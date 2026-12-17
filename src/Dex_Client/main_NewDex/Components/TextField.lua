@@ -19,7 +19,7 @@ return function(scope, options)
 		end)
 		else Theme.color(if editable then "Text" else "TextMuted")
 
-	local container = New(scope, "Frame", { BackgroundTransparency = 0, BackgroundColor3 = Theme.color("Field") })
+	local container = New(scope, "Frame", { Name = options.Name or "TextField", BackgroundTransparency = 0, BackgroundColor3 = Theme.color("Field") })
 	for property, value in options.Props or {} do
 		(container :: any)[property] = value
 	end
@@ -37,6 +37,7 @@ return function(scope, options)
 
 	local box
 	box = New(scope, "TextBox", {
+		Name = "Box",
 		Font = Theme.Font,
 		PlaceholderColor3 = Theme.color("TextDisabled"),
 		PlaceholderText = options.Placeholder or "",
@@ -71,6 +72,7 @@ return function(scope, options)
 
 	if options.Clearable then
 		New(scope, "TextButton", {
+			Name = "ClearButton",
 			Font = Theme.FontBold,
 			Position = UDim2.new(1, -24, 0, 0),
 			Size = UDim2.new(0, 24, 1, 0),

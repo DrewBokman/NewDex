@@ -4,6 +4,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Corner = require(script.Parent.Corner)
 local Icon = require(script.Parent.Icon)
+local Input = require(script.Parent.Parent.Core.Input)
 local Interaction = require(script.Parent.Interaction)
 local Label = require(script.Parent.Label)
 local Motion = require(script.Parent.Parent.Theme.Motion)
@@ -28,6 +29,7 @@ end
 --- Makes a VirtualList row. highlighted is the item Enter activates in a searchable menu, which is painted.
 local function createRow(rowScope, item, container, close, highlighted)
 	local highlight = New(rowScope, "Frame", {
+		Name = "Highlight",
 		BackgroundColor3 = Theme.color("Selected"),
 		BackgroundTransparency = 0,
 		Size = UDim2.fromScale(1, 1),
@@ -35,12 +37,13 @@ local function createRow(rowScope, item, container, close, highlighted)
 		Parent = container,
 	})
 	Corner(rowScope, highlight, "Small")
-	local button = New(rowScope, "TextButton", { Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = container })
+	local button = New(rowScope, "TextButton", { Name = "Item", Size = UDim2.fromScale(1, 1), ZIndex = 2, Parent = container })
 	Corner(rowScope, button, "Small")
 	Interaction(rowScope, button)
-	local icon = Icon.new(rowScope, { Position = UDim2.fromOffset(7, 5), Parent = button })
-	local text = Label(rowScope, { Size = UDim2.fromScale(1, 1), Parent = button })
+	local icon = Icon.new(rowScope, { Name = "Icon", Position = UDim2.fromOffset(7, 5), Parent = button })
+	local text = Label(rowScope, { Name = "Text", Size = UDim2.fromScale(1, 1), Parent = button })
 	local shortcut = Label(rowScope, {
+		Name = "Shortcut",
 		Position = UDim2.fromOffset(8, 0),
 		Size = UDim2.new(1, -16, 1, 0),
 		TextColor3 = Theme.color("TextDisabled"),
@@ -49,6 +52,7 @@ local function createRow(rowScope, item, container, close, highlighted)
 		Parent = button,
 	})
 	local divider = New(rowScope, "Frame", {
+		Name = "Divider",
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundColor3 = Theme.color("BorderSubtle"),
 		BackgroundTransparency = 0,
@@ -57,6 +61,7 @@ local function createRow(rowScope, item, container, close, highlighted)
 		Parent = container,
 	})
 	local heading = Label(rowScope, {
+		Name = "Heading",
 		Position = UDim2.fromOffset(8, 0),
 		Size = UDim2.new(1, -16, 1, 0),
 		Font = Theme.FontBold,
@@ -121,8 +126,11 @@ function Menu.search(items, query: string)
 		return items
 	end
 	local exact, starts, contains = {}, {}, {}
+	local seen = {} -- An item listed twice, as in a group and again at the top, is found once
 	for _, item in items do
-		if not item.Divider then
+		local key = `{item.Text}\0{item.Class or ""}`
+		if not item.Divider and not seen[key] then
+			seen[key] = true
 			local text = string.lower(item.Text)
 			local at = string.find(text, needle, 1, true)
 			if text == needle then
@@ -178,20 +186,23 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 		screen.Y - 8
 	)
 
-	local x = math.clamp(options.Position.X, 4, math.max(4, screen.X - width - 4))
-	local y = options.Position.Y
+	local origin = Input.toOffset(overlay, options.Position)
+	local x = math.clamp(origin.X, 4, math.max(4, screen.X - width - 4))
+	local y = origin.Y
 	if y + height > screen.Y - 4 then
 		y -= height + (options.FlipHeight or 0)
 	end
 	y = math.clamp(y, 4, math.max(4, screen.Y - height - 4))
 
 	local blocker = New(scope, "TextButton", {
+		Name = options.Name or "Menu",
 		Modal = true, -- Frees the mouse in first person and shift lock
 		Size = UDim2.fromScale(1, 1),
 		Parent = overlay,
 		On = { MouseButton1Down = Menu.close, MouseButton2Down = Menu.close },
 	})
 	local panel = New(scope, "TextButton", {
+		Name = "Panel",
 		BackgroundColor3 = Theme.color("SurfaceRaised"),
 		BackgroundTransparency = 0,
 		Position = UDim2.fromOffset(x, y),
@@ -201,7 +212,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 	Corner(scope, panel, "Large", "Border")
 	Theme.frosted(scope, panel, "SurfaceRaised")
 	-- Grows away from where it was opened
-	local opensUp = y < options.Position.Y - 4
+	local opensUp = y < origin.Y - 4
 	Motion.set(panel, { Position = UDim2.fromOffset(x, y + (if opensUp then 8 else -8)) })
 	Motion.to(panel, Motion.Normal, { Position = UDim2.fromOffset(x, y) })
 	Motion.popIn(New(scope, "UIScale", { Parent = panel }), 0.96)
@@ -213,6 +224,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 			createRow(rowScope, item, container, Menu.close, highlighted)
 		end,
 		Props = {
+			Name = "Items",
 			Position = UDim2.fromOffset(PADDING, PADDING + header),
 			Size = UDim2.new(1, -PADDING * 2, 1, -PADDING * 2 - header),
 			Parent = panel,
@@ -245,6 +257,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 			Placeholder = "Search",
 			Text = query,
 			Props = {
+				Name = "SearchField",
 				Position = UDim2.fromOffset(PADDING + 2, PADDING + 2),
 				Size = UDim2.new(1, -PADDING * 2 - 4, 0, Theme.Control),
 				Parent = panel,
@@ -277,6 +290,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 			end
 		end)
 		Label(scope, {
+			Name = "NoMatches",
 			Position = UDim2.fromOffset(PADDING, PADDING + header),
 			Size = UDim2.new(1, -PADDING * 2, 0, ROW_HEIGHT),
 			Text = "No matches found",

@@ -36,6 +36,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 	end
 
 	Popover(parentScope, overlay, {
+		Name = "ColorEditor",
 		Title = "Color",
 		Size = Vector2.new(410, 254),
 		OnReset = function()
@@ -49,6 +50,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			local function ring(cursor: GuiObject, radius: string)
 				New(scope, "UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 2, Parent = cursor })
 				local outline = New(scope, "Frame", {
+					Name = "Outline",
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.fromScale(0.5, 0.5),
 					Size = UDim2.new(1, 4, 1, 4),
@@ -76,6 +78,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			end
 
 			local square = New(scope, "TextButton", {
+				Name = "SaturationValue",
 				BackgroundTransparency = 0,
 				BackgroundColor3 = State.computed(scope, { hsv }, function(value)
 					return Color3.fromHSV(value.H, 1, 1)
@@ -85,8 +88,9 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 				Parent = body,
 			})
 			Corner(scope, square, "Small")
-			local function shade(colorValue, rotation)
+			local function shade(name, colorValue, rotation)
 				local layer = New(scope, "Frame", {
+					Name = name,
 					BackgroundColor3 = colorValue,
 					BackgroundTransparency = 0,
 					Size = UDim2.fromScale(1, 1),
@@ -99,9 +103,10 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 					Parent = layer,
 				})
 			end
-			shade(Color3.new(1, 1, 1), 0)
-			shade(Color3.new(), -90)
+			shade("WhiteShade", Color3.new(1, 1, 1), 0)
+			shade("BlackShade", Color3.new(), -90)
 			local cursor = New(scope, "Frame", {
+				Name = "Cursor",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = State.computed(scope, { hsv }, function(value)
 					return UDim2.fromScale(value.S, 1 - value.V)
@@ -117,6 +122,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			end)
 
 			local hueBar = New(scope, "TextButton", {
+				Name = "HueBar",
 				BackgroundColor3 = Color3.new(1, 1, 1),
 				BackgroundTransparency = 0,
 				Position = UDim2.fromOffset(14, SQUARE + 14),
@@ -130,6 +136,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			end
 			New(scope, "UIGradient", { Color = ColorSequence.new(hues), Parent = hueBar })
 			local hueCursor = New(scope, "Frame", {
+				Name = "HueCursor",
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = State.computed(scope, { hsv }, function(value)
 					return UDim2.fromScale(value.H, 0.5)
@@ -143,8 +150,9 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 				change({ H = x })
 			end)
 
-			local function previewFrame(x, colorValue)
+			local function previewFrame(name, x, colorValue)
 				local preview = New(scope, "Frame", {
+					Name = name,
 					BackgroundColor3 = colorValue,
 					BackgroundTransparency = 0,
 					Position = UDim2.fromOffset(x, SQUARE + 38),
@@ -153,8 +161,8 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 				})
 				Corner(scope, preview, "Small", "Border")
 			end
-			previewFrame(14, initial)
-			previewFrame(14 + SQUARE / 2 + 4, State.computed(scope, { hsv }, current))
+			previewFrame("InitialPreview", 14, initial)
+			previewFrame("CurrentPreview", 14 + SQUARE / 2 + 4, State.computed(scope, { hsv }, current))
 
 			local function field(label, x, y, read, scaleBy, write)
 				NumberField(scope, {
@@ -166,6 +174,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 						write(math.clamp(number / scaleBy, 0, 1))
 					end,
 					Props = {
+						Name = `{label}Field`,
 						Position = UDim2.fromOffset(x, y),
 						Size = UDim2.fromOffset(86, Theme.Control),
 						Parent = body,
@@ -190,6 +199,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			end
 
 			Label(scope, {
+				Name = "HexLabel",
 				Position = UDim2.fromOffset(212, 104),
 				Size = UDim2.fromOffset(30, Theme.Control),
 				Text = "Hex",
@@ -201,6 +211,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			local _
 			_, hexBox = TextField(scope, {
 				Props = {
+					Name = "HexField",
 					Position = UDim2.fromOffset(242, 104),
 					Size = UDim2.fromOffset(154, Theme.Control),
 					Parent = body,
@@ -222,6 +233,7 @@ return function(parentScope, overlay: ScreenGui, color: Color3?, onApply: (Color
 			for index, hex in SWATCHES do
 				local column, rowIndex = (index - 1) % 10, (index - 1) // 10
 				local swatch = New(scope, "TextButton", {
+					Name = `Swatch{hex}`,
 					BackgroundColor3 = Color3.fromHex(hex),
 					BackgroundTransparency = 0,
 					Position = UDim2.fromOffset(212 + column * 18.6, 144 + rowIndex * 20),

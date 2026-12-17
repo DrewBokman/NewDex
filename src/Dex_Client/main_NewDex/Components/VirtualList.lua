@@ -28,6 +28,7 @@ return function(scope, options)
 	local laidOutCount, laidOutWidth, laidOutView = -1, -1, Vector2.new(-1, -1)
 
 	local frame = New(scope, "ScrollingFrame", {
+		Name = options.Name or "VirtualList",
 		ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
 		ScrollBarImageColor3 = Theme.color("Border"),
 		ScrollBarThickness = 6,
@@ -68,7 +69,7 @@ return function(scope, options)
 	local function grow(capacity: number)
 		while #pool < capacity do
 			local item = State.value(nil)
-			local container = New(scope, "Frame", { Visible = false, Parent = frame })
+			local container = New(scope, "Frame", { Name = "Row", Visible = false, Parent = frame })
 			setWidth(container)
 			table.insert(pool, { Container = container, Item = item, Index = nil })
 			options.CreateRow(scope, item, container)

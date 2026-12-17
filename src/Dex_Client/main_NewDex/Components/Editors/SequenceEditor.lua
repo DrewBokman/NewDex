@@ -72,6 +72,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 	end
 
 	Popover(parentScope, overlay, {
+		Name = "SequenceEditor",
 		Title = if isColor then "ColorSequence" else "NumberSequence",
 		Size = Vector2.new(WIDTH + 40, height + 78),
 		OnReset = function()
@@ -83,6 +84,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 		end,
 		Build = function(scope, body)
 			local area = New(scope, "TextButton", {
+				Name = if isColor then "Gradient" else "Graph",
 				BackgroundColor3 = if isColor then Color3.new(1, 1, 1) else Theme.color("Field"),
 				BackgroundTransparency = 0,
 				Position = UDim2.fromOffset(20, 6),
@@ -105,6 +107,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 			local function line(from: Vector2, to: Vector2, role: string, thickness: number)
 				local offset = to - from
 				New(drawn, "Frame", {
+					Name = "Line",
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					BackgroundColor3 = Theme.color(role),
 					BackgroundTransparency = 0,
@@ -148,6 +151,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 				for index = 1, count do
 					-- Larger than what it shows, so it's easy to press on a touch screen
 					local handle = New(handleScope, "TextButton", {
+						Name = `Keypoint{index}`,
 						AnchorPoint = Vector2.new(0.5, 0.5),
 						Size = if isColor then UDim2.fromOffset(HANDLE, height + 8) else UDim2.fromOffset(HANDLE, HANDLE),
 						ZIndex = 4,
@@ -161,6 +165,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 						},
 					})
 					local dot = New(handleScope, "Frame", {
+						Name = "Dot",
 						AnchorPoint = Vector2.new(0.5, 0.5),
 						BackgroundTransparency = 0,
 						Position = UDim2.fromScale(0.5, 0.5),
@@ -284,6 +289,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 						update(selected:get(), { [key] = number })
 					end,
 					Props = {
+						Name = `{label}Field`,
 						Position = UDim2.fromOffset(x, height + 24),
 						Size = UDim2.fromOffset(118, Theme.Control),
 						Parent = body,
@@ -301,6 +307,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 						end)
 					end,
 					Props = {
+						Name = "ChangeColorButton",
 						Position = UDim2.fromOffset(150, height + 24),
 						Size = UDim2.fromOffset(110, Theme.Control),
 						Text = "Change color",
@@ -322,6 +329,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 					points:set(Sequence.remove(points:get(), index))
 				end,
 				Props = {
+					Name = "DeleteButton",
 					AnchorPoint = Vector2.new(1, 0),
 					Position = UDim2.new(1, -20, 0, height + 24),
 					Size = UDim2.fromOffset(62, Theme.Control),
@@ -341,6 +349,7 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 				refusal:set("")
 			end))
 			Label(scope, {
+				Name = "Hint",
 				Position = UDim2.fromOffset(20, height + 54),
 				Size = UDim2.fromOffset(WIDTH, 18),
 				Text = State.computed(scope, { refusal }, function(text)
