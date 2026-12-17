@@ -3,6 +3,19 @@
 
 return {
 	{
+		Version = "1.5.2",
+		Date = "December 17, 2026",
+		Sections = {
+			{
+				Title = "For developers",
+				Blocks = {
+					{ Title = "More of Dex is typed", Text = "The stores, the shared components, the server, Api and how Dex makes its windows are now --!strict and checked in CI. Each store exports its type, each component its options, and each app the context it's given.", Bullet = true },
+					{ Title = "Plain types for States, scopes and permissions", Text = "State.State, Scope.Scope and the server's Permissions are plain table types, so modules can describe the part of one they use.", Bullet = true },
+				},
+			},
+		},
+	},
+	{
 		Version = "1.5.1",
 		Date = "December 17, 2026",
 		Sections = {

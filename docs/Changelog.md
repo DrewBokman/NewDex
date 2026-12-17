@@ -3,6 +3,18 @@
 Each release's files are on [GitHub](https://github.com/DrewBokman/NewDex/releases). NewDex
 reports its version as `NewDex.Version`.
 
+## 1.5.2
+
+*December 17, 2026* · [Release](https://github.com/DrewBokman/NewDex/releases/tag/v1.5.2)
+
+### For developers
+
+- **More of Dex is typed.** The stores, the shared components, the server, `Api` and how Dex
+  makes its windows are now `--!strict` and checked in CI. Each store exports its type, each
+  component its options, and each app the context it's given.
+- **Plain types for States, scopes and permissions.** `State.State`, `Scope.Scope` and the
+  server's `Permissions` are plain table types, so modules can describe the part of one they use.
+
 ## 1.5.1
 
 *December 17, 2026* · [Release](https://github.com/DrewBokman/NewDex/releases/tag/v1.5.1)
