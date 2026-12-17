@@ -4,6 +4,7 @@ local LogService = game:GetService("LogService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Batch = require(script.Parent.Parent.Core.Batch)
+local Printed = require(script.Parent.Parent.Core.Printed)
 local Server = require(script.Parent.Server)
 local State = require(script.Parent.Parent.Core.State)
 
@@ -40,7 +41,7 @@ function Logs.new(scope)
 		self:_add("Client", log.message, log.messageType, log.timestamp)
 	end
 	scope:Connect(LogService.MessageOut, function(message, messageType)
-		self:_add("Client", message, messageType, os.time())
+		self:_add("Client", message, messageType, os.time(), Printed.take(message))
 	end)
 
 	task.spawn(function()
@@ -58,7 +59,7 @@ function Logs.new(scope)
 			end
 			for _, log in Logs.read(message) do
 				if loaded then
-					self:_add("Server", log.message, log.messageType, log.timestamp)
+					self:_add("Server", log.message, log.messageType, log.timestamp, log.links)
 				else
 					table.insert(pending, log)
 				end
@@ -75,7 +76,7 @@ function Logs.new(scope)
 		for _, log in pending do
 			-- Might already be in the history
 			if not known[`{log.timestamp} {log.message}`] then
-				self:_add("Server", log.message, log.messageType, log.timestamp)
+				self:_add("Server", log.message, log.messageType, log.timestamp, log.links)
 			end
 		end
 	end)
@@ -116,10 +117,50 @@ function Logs.read(message: any): { any }
 	return found
 end
 
---- Adds a message to a context's entries, one entry per line, up to LINE_LIMIT lines
-function Logs:_add(context, message, messageType, timestamp)
+--[[
+	The links on each line of a message: links are { Start, Finish, Instance or Token } in the whole
+	message, and each line gets those inside it, with positions in the line. Links from the server
+	are checked, as anything could be sent.
+]]
+function Logs.splitLinks(message: string, links: { any }?): { [number]: { any } }
+	local byLine = {}
+	if type(links) ~= "table" then
+		return byLine
+	end
+	local starts, line = { 1 }, 1
+	for position in string.gmatch(message, "()\n") do
+		table.insert(starts, position + 1)
+	end
+	for _, link in links do
+		if type(link) ~= "table" or type(link.Start) ~= "number" or type(link.Finish) ~= "number" then
+			continue
+		end
+		line = 1
+		while starts[line + 1] and starts[line + 1] <= link.Start do
+			line += 1
+		end
+		local start = starts[line]
+		local lineEnd = if starts[line + 1] then starts[line + 1] - 2 else #message
+		if link.Finish >= link.Start and link.Finish <= lineEnd then
+			byLine[line] = byLine[line] or {}
+			table.insert(byLine[line], {
+				Start = link.Start - start + 1,
+				Finish = link.Finish - start + 1,
+				Instance = if typeof(link.Instance) == "Instance" then link.Instance else nil,
+				Token = if type(link.Token) == "number" then link.Token else nil,
+			})
+		end
+	end
+	return byLine
+end
+
+--- Adds a message to a context's entries, one entry per line, up to LINE_LIMIT lines. links are the
+--- instances in it that the console can show, from Printed.
+function Logs:_add(context, message, messageType, timestamp, links)
 	local entries = self._entries[context]
 	local time = os.date("%H:%M:%S", timestamp)
+	-- Links count bytes of the message as printed, so they're dropped if there's a \r to remove
+	local byLine = if string.find(message, "\r", 1, true) then {} else Logs.splitLinks(message, links)
 	for index, text in string.split(string.gsub(message, "\r", ""), "\n") do
 		if index > LINE_LIMIT then
 			break
@@ -129,6 +170,8 @@ function Logs:_add(context, message, messageType, timestamp)
 			Text = text,
 			Time = if index == 1 then time else "",
 			Type = messageType,
+			Links = byLine[index],
+			Context = context,
 		})
 	end
 	self._changed[context] = true

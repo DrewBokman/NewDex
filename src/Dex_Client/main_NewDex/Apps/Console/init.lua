@@ -85,6 +85,7 @@ return function(scope, content: Frame, context)
 	local lines = State.computed(scope, { selected, shown }, LineSelection.ordered)
 
 	local bar = New(scope, "Frame", {
+		Name = "Toolbar",
 		Position = UDim2.fromOffset(8, 4),
 		Size = UDim2.new(1, -16, 0, Toolbar.ROW_HEIGHT),
 		Parent = content,
@@ -96,10 +97,14 @@ return function(scope, content: Frame, context)
 			OnSelected = function(name)
 				view:set(name)
 			end,
-			Props = { Size = UDim2.fromOffset(Toolbar.SWITCH_WIDTH, Toolbar.ROW_HEIGHT), Parent = bar },
+			Props = {
+				Name = "ViewSwitcher",
+				Size = UDim2.fromOffset(Toolbar.SWITCH_WIDTH, Toolbar.ROW_HEIGHT),
+				Parent = bar,
+			},
 		})
 		else nil
-	local filterGroup = New(scope, "Frame", { Parent = bar })
+	local filterGroup = New(scope, "Frame", { Name = "Filters", Parent = bar })
 	local filterButtons = {}
 	for index, filter in FILTERS do
 		local state = filters[filter.Types[1]]
@@ -108,16 +113,16 @@ return function(scope, content: Frame, context)
 			OnActivated = function()
 				state:set(not state:get())
 			end,
-			Props = { Text = filter.Text, Parent = filterGroup },
+			Props = { Name = filter.Text .. "Filter", Text = filter.Text, Parent = filterGroup },
 		})
 	end
 	local filterField = TextField(scope, {
 		Clearable = true,
 		Placeholder = "Filter",
 		Text = query,
-		Props = { Parent = bar },
+		Props = { Name = "FilterBox", Parent = bar },
 	})
-	local buttonGroup = New(scope, "Frame", { Parent = bar })
+	local buttonGroup = New(scope, "Frame", { Name = "Buttons", Parent = bar })
 	local buttonsWidth = 104
 
 	-- Places the toolbar's parts for its width, on more rows when one isn't wide enough
@@ -152,10 +157,11 @@ return function(scope, content: Frame, context)
 	end
 	scope:Connect(bar:GetPropertyChangedSignal("AbsoluteSize"), layout)
 
-	local function corner(text, offset, width, onActivated)
+	local function corner(text, offset, width, onActivated, name)
 		return IconButton(scope, {
 			OnActivated = onActivated,
 			Props = {
+				Name = name or (string.gsub(text, "%W", "") .. "Button"),
 				Position = UDim2.new(1, offset, 0, 0),
 				Size = UDim2.fromOffset(width, 24),
 				Text = text,
@@ -165,10 +171,10 @@ return function(scope, content: Frame, context)
 	end
 	corner("A-", -104, 26, function()
 		textSize:set(math.max(10, textSize:get() - 1))
-	end)
+	end, "SmallerTextButton")
 	corner("A+", -78, 26, function()
 		textSize:set(math.min(28, textSize:get() + 1))
-	end)
+	end, "LargerTextButton")
 	corner("Clear", -50, 50, function()
 		deselect()
 		logs:Clear(view:get())
@@ -176,6 +182,7 @@ return function(scope, content: Frame, context)
 	layout()
 
 	local listArea = New(scope, "Frame", {
+		Name = "LogList",
 		BackgroundColor3 = Theme.color("Field"),
 		BackgroundTransparency = 0,
 		Parent = content,
@@ -200,6 +207,7 @@ return function(scope, content: Frame, context)
 					TextSize = size,
 					TimeWidth = width,
 					Selected = selected,
+					OnLink = context.OnLink,
 					OnSelected = function(entry)
 						local mode = if Input.isShiftDown() then "Range" elseif Input.isCtrlDown() then "Toggle" else nil
 						local result
@@ -208,10 +216,11 @@ return function(scope, content: Frame, context)
 					end,
 				})
 			end,
-			Props = { Size = UDim2.fromScale(1, 1), Parent = listArea },
+			Props = { Name = "Lines", Size = UDim2.fromScale(1, 1), Parent = listArea },
 		})
 	end))
 	Label(scope, {
+		Name = "EmptyMessage",
 		Position = UDim2.fromOffset(0, 20),
 		Size = UDim2.new(1, 0, 0, 20),
 		Text = "Nothing to show",
@@ -247,6 +256,7 @@ return function(scope, content: Frame, context)
 		return #entries > 0
 	end)
 	local detailBar = New(scope, "Frame", {
+		Name = "SelectionBar",
 		Position = State.computed(scope, { footer }, function(height)
 			return UDim2.new(0, 8, 1, -height - DETAIL - DETAIL_BAR)
 		end),
@@ -255,6 +265,7 @@ return function(scope, content: Frame, context)
 		Parent = content,
 	})
 	Label(scope, {
+		Name = "SelectionCount",
 		Position = UDim2.fromOffset(4, 0),
 		Size = UDim2.new(1, -150, 1, 0),
 		Text = State.computed(scope, { lines }, function(entries)
@@ -267,6 +278,7 @@ return function(scope, content: Frame, context)
 	IconButton(scope, {
 		OnActivated = selectAll,
 		Props = {
+			Name = "SelectAllButton",
 			Position = UDim2.new(1, -140, 0, 2),
 			Size = UDim2.fromOffset(70, 24),
 			Text = "Select All",
@@ -276,6 +288,7 @@ return function(scope, content: Frame, context)
 	IconButton(scope, {
 		OnActivated = deselect,
 		Props = {
+			Name = "DeselectButton",
 			Position = UDim2.new(1, -66, 0, 2),
 			Size = UDim2.fromOffset(66, 24),
 			Text = "Deselect",
@@ -283,6 +296,7 @@ return function(scope, content: Frame, context)
 		},
 	})
 	local detail = New(scope, "ScrollingFrame", {
+		Name = "SelectedLines",
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Position = State.computed(scope, { footer }, function(height)
 			return UDim2.new(0, 8, 1, -height - DETAIL)
@@ -294,6 +308,7 @@ return function(scope, content: Frame, context)
 		Parent = content,
 	})
 	New(scope, "TextBox", {
+		Name = "SelectedText",
 		AutomaticSize = Enum.AutomaticSize.Y,
 		Font = Enum.Font.Code,
 		MultiLine = true,

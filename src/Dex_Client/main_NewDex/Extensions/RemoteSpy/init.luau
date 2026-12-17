@@ -5,11 +5,14 @@
 	Record is on. Selecting a call shows its arguments as Luau, and code that makes it again.
 ]]
 
+local TextService = game:GetService("TextService")
 local UserInputService = game:GetService("UserInputService")
 
 local Dex = script:FindFirstAncestor("main_NewDex")
 
 local Calls = require(script.Calls)
+local Caret = require(Dex.Components.Caret)
+local Highlighter = require(Dex.Core.Highlighter)
 local IconButton = require(Dex.Components.IconButton)
 local Input = require(Dex.Core.Input)
 local Label = require(Dex.Components.Label)
@@ -25,6 +28,7 @@ local VirtualList = require(Dex.Components.VirtualList)
 
 local ROW_HEIGHT = 22
 local DETAIL = 150 -- Height of the detail pane, when the window has room for it
+local DETAIL_PADDING = Vector2.new(4, 6) -- Where the detail pane's code starts
 local STATUS = 22
 local TOOL_ROW = 28
 -- Values of the direction filter, with their labels, and the labels for narrow windows
@@ -41,6 +45,7 @@ local SHORT_LABELS = { "All", "↑", "↓" }
 ]]
 local function createRow(scope, item, container, context)
 	local button = New(scope, "TextButton", {
+		Name = "CallRow",
 		BackgroundColor3 = Theme.color("Selected"),
 		Size = UDim2.fromScale(1, 1),
 		Parent = container,
@@ -72,11 +77,11 @@ local function createRow(scope, item, container, context)
 		return Label(scope, props)
 	end
 	local cells = {
-		Time = label({ TextColor3 = Theme.color("TextDisabled") }),
-		Arrow = label({}),
-		Name = label({ TextColor3 = Theme.color("Text") }),
-		Player = label({ TextColor3 = Theme.color("TextMuted") }),
-		Arguments = label({ TextColor3 = Theme.color("TextMuted") }),
+		Time = label({ Name = "Time", TextColor3 = Theme.color("TextDisabled") }),
+		Arrow = label({ Name = "Direction" }),
+		Name = label({ Name = "Remote", TextColor3 = Theme.color("Text") }),
+		Player = label({ Name = "Player", TextColor3 = Theme.color("TextMuted") }),
+		Arguments = label({ Name = "Arguments", TextColor3 = Theme.color("TextMuted") }),
 	}
 
 	-- Columns follow the list's width, so a narrow list still shows the arguments
@@ -212,6 +217,7 @@ return function(dex)
 		Size = Vector2.new(760, 460),
 		Build = function(_windowScope, content)
 			local bar = New(scope, "Frame", {
+				Name = "Toolbar",
 				Position = UDim2.fromOffset(8, 4),
 				Size = UDim2.new(1, -16, 0, TOOL_ROW),
 				Parent = content,
@@ -221,7 +227,7 @@ return function(dex)
 				OnActivated = function()
 					record:set(not record:get())
 				end,
-				Props = { Size = UDim2.fromOffset(58, 24), Text = "Record", Parent = bar },
+				Props = { Name = "RecordButton", Size = UDim2.fromOffset(58, 24), Text = "Record", Parent = bar },
 			})
 			-- Rebuilt with other labels when the window gets narrow or wide
 			local directionScope, directionControl, shortLabels = nil, nil, nil
@@ -241,7 +247,7 @@ return function(dex)
 					OnSelected = function(choice)
 						direction:set(DIRECTIONS[table.find(labels, choice) or 1])
 					end,
-					Props = { Parent = bar },
+					Props = { Name = "DirectionFilter", Parent = bar },
 				})
 			end
 			local mineButton = if portable
@@ -251,23 +257,24 @@ return function(dex)
 					OnActivated = function()
 						mineOnly:set(not mineOnly:get())
 					end,
-					Props = { Size = UDim2.fromOffset(48, 24), Text = "Mine", Parent = bar },
+					Props = { Name = "MineButton", Size = UDim2.fromOffset(48, 24), Text = "Mine", Parent = bar },
 				})
 			local field = TextField(scope, {
 				Clearable = true,
 				Placeholder = "Filter by remote",
 				Text = query,
-				Props = { Parent = bar },
+				Props = { Name = "Filter", Parent = bar },
 			})
 			local clearButton = IconButton(scope, {
 				OnActivated = function()
 					selected:set(nil)
 					store:Clear()
 				end,
-				Props = { Size = UDim2.fromOffset(50, 24), Text = "Clear", Parent = bar },
+				Props = { Name = "ClearButton", Size = UDim2.fromOffset(50, 24), Text = "Clear", Parent = bar },
 			})
 
 			local listArea = New(scope, "Frame", {
+				Name = "ListArea",
 				BackgroundColor3 = Theme.color("Field"),
 				BackgroundTransparency = 0,
 				Parent = content,
@@ -284,9 +291,10 @@ return function(dex)
 						LocalUserId = localPlayer.UserId,
 					})
 				end,
-				Props = { Size = UDim2.fromScale(1, 1), Parent = listArea },
+				Props = { Name = "CallList", Size = UDim2.fromScale(1, 1), Parent = listArea },
 			})
 			Label(scope, {
+				Name = "EmptyMessage",
 				Position = UDim2.fromOffset(0, 20),
 				Size = UDim2.new(1, 0, 0, 20),
 				Text = State.computed(scope, { record, shown, store.Calls }, function(isRecording, visible, all)
@@ -305,6 +313,7 @@ return function(dex)
 
 			-- The selected call as code, selectable so it can be copied
 			local detail = New(scope, "ScrollingFrame", {
+				Name = "Detail",
 				AutomaticCanvasSize = Enum.AutomaticSize.XY,
 				ScrollBarImageColor3 = Theme.color("Border"),
 				ScrollBarThickness = 6,
@@ -313,23 +322,80 @@ return function(dex)
 				end),
 				Parent = content,
 			})
-			New(scope, "TextBox", {
+			-- Highlighted like the script editor. The box on top keeps the text selectable, and the caret
+			-- and selection are drawn for it, since its own text is hidden.
+			local detailText = State.computed(scope, { selected }, function(call)
+				return Calls.detail(call, localPlayer.UserId)
+			end)
+			local selectionLayer = New(scope, "Frame", { Name = "SelectionLayer", Size = UDim2.fromScale(1, 1), Parent = detail })
+			New(scope, "TextLabel", {
+				Name = "Highlighted",
+				AutomaticSize = Enum.AutomaticSize.XY,
+				Font = Enum.Font.Code,
+				Position = UDim2.fromOffset(DETAIL_PADDING.X, DETAIL_PADDING.Y),
+				RichText = true,
+				Size = UDim2.fromOffset(0, 0),
+				Text = State.computed(scope, { detailText, Theme.Mode }, function(text)
+					return Highlighter.format(text, Theme.codeColors())
+				end),
+				TextColor3 = Theme.color("Text"),
+				TextSize = Theme.Text.Small,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				ZIndex = 2,
+				Parent = detail,
+			})
+			local detailBox = New(scope, "TextBox", {
+				Name = "Input",
 				AutomaticSize = Enum.AutomaticSize.XY,
 				Font = Enum.Font.Code,
 				MultiLine = true,
-				Position = UDim2.fromOffset(4, 6),
+				Position = UDim2.fromOffset(DETAIL_PADDING.X, DETAIL_PADDING.Y),
 				Size = UDim2.fromOffset(0, 0),
-				Text = State.computed(scope, { selected }, function(call)
-					return Calls.detail(call, localPlayer.UserId)
-				end),
+				Text = detailText,
 				TextColor3 = Theme.color("Text"),
 				TextEditable = false,
 				TextSize = Theme.Text.Small,
+				TextTransparency = 1,
 				TextYAlignment = Enum.TextYAlignment.Top,
+				ZIndex = 3,
 				Parent = detail,
+			})
+			local caretLayer = New(scope, "Frame", { Name = "CaretLayer", Size = UDim2.fromScale(1, 1), ZIndex = 4, Parent = detail })
+			local huge = Vector2.new(1e6, 1e6)
+			local charWidth = TextService:GetTextSize(string.rep("M", 40), Theme.Text.Small, Enum.Font.Code, huge).X / 40
+			local lineHeight = TextService:GetTextSize("M\nM", Theme.Text.Small, Enum.Font.Code, huge).Y
+				- TextService:GetTextSize("M", Theme.Text.Small, Enum.Font.Code, huge).Y
+			Caret.new(scope, {
+				Box = detailBox,
+				Below = selectionLayer,
+				Above = caretLayer,
+				CaretAt = function(position: number)
+					local source = detailBox.Text
+					local line, lineStart = 1, 1
+					local index = string.find(source, "\n", 1, true)
+					while index and index < position do
+						line += 1
+						lineStart = index + 1
+						index = string.find(source, "\n", index + 1, true)
+					end
+					local before = string.sub(source, lineStart, position - 1)
+					return DETAIL_PADDING + Vector2.new((utf8.len(before) or #before) * charWidth, (line - 1) * lineHeight)
+				end,
+				Rects = function(from: number, to: number)
+					return Caret.monospaceRects(detailBox.Text, from, to, {
+						CharWidth = charWidth,
+						LineHeight = lineHeight,
+						Origin = DETAIL_PADDING,
+					})
+				end,
+				LineHeight = function()
+					return lineHeight
+				end,
 			})
 
 			Label(scope, {
+				Name = "Status",
 				Position = UDim2.new(0, 10, 1, -STATUS),
 				Size = UDim2.new(1, -20, 0, STATUS),
 				Text = State.computed(
