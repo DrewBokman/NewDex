@@ -30,7 +30,7 @@ A player's rank is the highest rank any rule gives them. Players without a rank 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `Users` | `{}` | `[userId] = rank`. |
+| `Users` | `{}` | `[userId] = rank` or `["Username"] = rank`, such as `{ [123456789] = 3, ["Builderman"] = 2 }`. Usernames ignore case, so `["builderman"] = 2` is the same. A username stops matching if the player changes it, so user ids are safer. |
 | `Groups` | `{}` | `{ GroupId = id, MinRank = roleRank, Rank = rank }`. Members whose role rank is at least `MinRank` (default 1) get `Rank`. `MinRank` must be at least 1: a lower value is treated as 1 (members only) with a warning, and a `MinRank` that isn't a number matches nobody. |
 | `OwnerRank` | `3` | The game's owner: the user who owns it, or the owner role (255) of the group that owns it. `nil` for none. |
 | `StudioRank` | `3` | Everyone in a Studio play test, Team Test included. `nil` for none. |
@@ -75,6 +75,9 @@ that were left out.
 | `RemoteSpy.IgnoredNames` | `{}` | Remote names that are never recorded. |
 | `RemoteSpy.MaxCallsPerSecond` | `120` | Calls sent to each watcher per second. Calls over the limit are counted and shown as dropped. |
 | `RemoteSpy.MaxDepth`, `MaxEntries` | `3`, `40` | How much of a table argument is shown. |
+| `Sounds.Enabled` | `true` | `false` mutes Dex's sounds for everyone. Players can also turn them off in Dex's Settings. |
+| `Sounds.Volume` | `1` | Scales every sound's volume. |
+| `Sounds.Custom` | `{}` | Your own sounds in place of Dex's, by name, such as `{ Click = "rbxassetid://123", Snap = "" }`. A number is taken as an asset id, and `""` mutes that sound. The names are `Click`, `Toggle`, `Select` (Explorer rows), `Open`, `Close`, `Snap`, `Success`, `Error`, `Ready`, and `GoodbyeOpen`, `GoodbyeType`, `GoodbyeBye` and `GoodbyeClose` for the goodbye. |
 
 ## Checking it works
 

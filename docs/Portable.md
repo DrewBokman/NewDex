@@ -37,6 +37,9 @@ Set these attributes on the `Dex_Client` ScreenGui:
 |---|---|---|
 | `Portable` | `true` | Runs without the server. Leave it on. |
 | `OnlyInStudio` | `false` | When on, Dex removes itself outside Studio play tests. |
+| `Sounds` | `true` | `false` mutes Dex's sounds. |
+| `SoundVolume` | `1` | Scales every sound's volume. |
+| `Sound<Name>` | | A sound to play in place of one of Dex's, such as `SoundClick` set to `rbxassetid://123`, or empty to mute it. The names are the same as `Config.Sounds.Custom`'s in [Setup](Setup.md). |
 
 ## Things to know
 

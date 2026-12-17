@@ -88,7 +88,7 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
     4. Play and type `/dex` in chat.
 
     ```lua title="NewDex > Config"
-    Users = { [123456789] = 3 },
+    Users = { [123456789] = 3, ["Builderman"] = 2 },
     Groups = { { GroupId = 1234567, MinRank = 250, Rank = 2 } },
     Features = { Dex = 1, RemoteSpy = 2, CodeExecution = 3 },
     ```
@@ -132,7 +132,11 @@ client <em>and</em> the server, watch remote traffic, and run code while you pla
 
 ## Credits
 
-Dex was made by **Moon (LorekeeperZinnia)**. It was rebuilt inside
-[Adonis](https://github.com/Epix-Incorporated/Adonis) by SnowyShiro, karl-police,
-EasternBloxxer, xs4u, GuestDaProtogen and DrewBokman. Code execution uses
-[Lumen](https://github.com/DrewBokman/Lumen). MIT licensed.
+NewDex was **remade from the ground up by [DrewBokman](https://github.com/DrewBokman)**: the
+interface and themes, the server view, the Remote Spy, the script editor and code execution, the
+standalone release and the Adonis plugin.
+
+The original Dex was made by **Moon (LorekeeperZinnia)**. Earlier work on Dex inside
+[Adonis](https://github.com/Epix-Incorporated/Adonis) was done by SnowyShiro, karl-police,
+EasternBloxxer, xs4u and GuestDaProtogen. Code execution uses
+[Lumen](https://github.com/DrewBokman/Lumen), also made by DrewBokman. MIT licensed.

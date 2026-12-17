@@ -4,8 +4,9 @@ NewDex is an in-game explorer for Roblox games you develop. It gives an Explorer
 editor, Console, Model Viewer, **Remote Spy** and **code execution** to the people you choose,
 while the game is running. Its server view also shows what only the server can see.
 
-It is the Dex developed inside the [Adonis](https://github.com/Epix-Incorporated/Adonis) admin
-system, taken out so that it works on its own. It does not need Adonis or any other admin system.
+NewDex is a complete remake of Dex by [DrewBokman](https://github.com/DrewBokman), built on the
+Dex from the [Adonis](https://github.com/Epix-Incorporated/Adonis) admin system and taken out so
+that it works on its own. It does not need Adonis or any other admin system.
 
 > NewDex is a tool for your own games. It is installed by the game's developer and permission
 > checks run on the server. It is not an exploit, and it can't be injected into games you don't
@@ -51,7 +52,7 @@ See [docs/Setup.md](docs/Setup.md) for every option.
 
 ```lua
 -- NewDex > Config (excerpt)
-Users = { [123456789] = 3 },
+Users = { [123456789] = 3, ["Builderman"] = 2 },
 Groups = { { GroupId = 1234567, MinRank = 250, Rank = 2 } },
 Features = { Dex = 1, RemoteSpy = 2, CodeExecution = 3 },
 ChatCommands = { "/dex", ";dex" },
@@ -147,9 +148,13 @@ script editor's lexer, linter and completion. They don't replace a play test in 
 
 ## Credits and license
 
-- Dex by Moon (LorekeeperZinnia). This version keeps the original credits.
-- Adonis contributors, where this Dex was rebuilt: SnowyShiro, karl-police, EasternBloxxer,
-  xs4u, GuestDaProtogen and DrewBokman.
-- [Lumen](https://github.com/DrewBokman/Lumen) compiles and runs code for code execution.
+- **NewDex was remade from the ground up by [DrewBokman](https://github.com/DrewBokman)**: the
+  interface and themes, the server view, the Remote Spy, the script editor and code execution, the
+  standalone release and the Adonis plugin.
+- The original Dex was made by Moon (LorekeeperZinnia). This version keeps the original credits.
+- Earlier work on Dex inside Adonis: SnowyShiro, karl-police, EasternBloxxer, xs4u and
+  GuestDaProtogen.
+- [Lumen](https://github.com/DrewBokman/Lumen), also made by DrewBokman, compiles and runs code for
+  code execution.
 
 MIT, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

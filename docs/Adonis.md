@@ -69,9 +69,6 @@ Each new server loads NewDex when Adonis starts:
 - **With `ModuleId = 0`**, or if the published module can't be loaded, it uses the copy bundled
   inside the plugin. That copy changes when you update the plugin.
 
-With `CheckForUpdates` on and HTTP requests allowed, the plugin also writes a line to Adonis's
-script logs when a newer NewDex release is out than the server runs.
-
 ### Publishing the module
 
 To load NewDex by asset id, publish it once:
