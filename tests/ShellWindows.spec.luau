@@ -1,7 +1,7 @@
 -- Run with `lune run tests/ShellWindows.spec.luau` from the repository root.
 -- Runs the real Workspace, Launcher, ContextSwitcher and LoadingScreen on fake instances, and checks
--- docking, floating windows on small screens, bringing windows into view, the launcher's rows and
--- the loading screen's failure message.
+-- docking, floating windows on small screens, bringing windows into view, how windows come in as
+-- Dex starts, the launcher's rows and the loading screen's failure message.
 local Helpers = require("./Helpers")
 local roblox = require("@lune/roblox")
 
@@ -157,20 +157,32 @@ modules.Input = {
 	end,
 }
 
--- Applies everything right away, like Motion does with animations off
+-- Applies everything right away, like Motion does with animations off. isActive() is Active, and
+-- tweens made with an info, which delayed() marks with its delay, are recorded in Tweens.
 modules.Motion = {
 	Enabled = State.value(true),
 	Reduced = State.value(false),
+	Active = false,
+	Tweens = {},
 	Fast = {},
 	Normal = {},
 	Slow = {},
+	Enter = {},
+	Settle = {},
+	isActive = function()
+		return modules.Motion.Active
+	end,
+	delayed = function(_, delay)
+		return { Delay = delay }
+	end,
 	stop = function() end,
 	set = function(object, properties)
 		for property, value in properties do
 			object[property] = value
 		end
 	end,
-	to = function(object, _, properties, onDone)
+	to = function(object, info, properties, onDone)
+		table.insert(modules.Motion.Tweens, { Object = object, Info = info, Properties = properties })
 		for property, value in properties do
 			object[property] = value
 		end
@@ -196,6 +208,7 @@ modules.Theme = {
 		return colors[name]
 	end,
 	glass = function() end,
+	frosted = function() end,
 	nextMode = function()
 		return "Light"
 	end,
@@ -448,6 +461,54 @@ do
 	assert(highlight.BackgroundTransparency > 0.3, "and goes back after")
 end
 
+-- As Dex starts, docked windows are laid out where they end up, then slide in one after another
+do
+	local workspace, _, add = newWorkspace(Vector2.new(1280, 720))
+	local explorer = add("Explorer", nil, "Right")
+	local properties = add("Properties", nil, "Right")
+	modules.Motion.Active = true
+	table.clear(modules.Motion.Tweens)
+	workspace:Enter({ explorer, properties }, 0.1)
+	modules.Motion.Active = false
+	assert(explorer.Open:get() and properties.Open:get(), "both windows open")
+	assert(explorer.Docked:get() == "Right" and properties.Docked:get() == "Right", "and dock on their side")
+	local slides = {}
+	for _, tween in modules.Motion.Tweens do
+		if (tween.Object == explorer.Frame or tween.Object == properties.Frame) and tween.Info.Delay then
+			slides[tween.Object] = tween
+		end
+	end
+	local first, second = slides[explorer.Frame], slides[properties.Frame]
+	assert(first and second, "each window slides in")
+	assert(second.Info.Delay > first.Info.Delay and first.Info.Delay == 0.1, "one after another, after the delay")
+	assert(
+		first.Properties.Position == explorer.Frame.Position and explorer.Frame.Position.Y.Offset == 0,
+		"the Explorer slides into the top of the side"
+	)
+	assert(
+		second.Properties.Position.Y.Offset == explorer.Frame.Size.Y.Offset,
+		"and Properties into the slot under it, so the Explorer doesn't move again"
+	)
+	local tab = workspace._sides.Right.Tab
+	local tabSlides = 0
+	for _, tween in modules.Motion.Tweens do
+		if tween.Object == tab and tween.Info.Delay then
+			tabSlides += 1
+		end
+	end
+	assert(tabSlides == 1, "the side's tab comes out once, with its first window")
+
+	-- With animations off they just open
+	local other, _, addOther = newWorkspace(Vector2.new(1280, 720))
+	local console = addOther("Console", nil, "Left")
+	table.clear(modules.Motion.Tweens)
+	other:Enter({ console })
+	assert(console.Open:get() and console.Frame.Position.X.Offset == 0, "without animations, windows just open")
+	for _, tween in modules.Motion.Tweens do
+		assert(not tween.Info.Delay, "and nothing waits")
+	end
+end
+
 -- The launcher
 local Launcher = load("Shell", "Launcher", { game = game(false) })
 
@@ -487,7 +548,7 @@ do
 	gui.AbsoluteSize = Vector2.new(800, 360)
 	local unloaded = 0
 	local first = #made
-	Launcher(scope, gui, {
+	local launcher = Launcher(scope, gui, {
 		Apps = apps,
 		OnUnload = function()
 			unloaded += 1
@@ -498,6 +559,15 @@ do
 	end, first)
 	local height = panel.Size.Y.Offset
 	assert(height > 0 and 42 + height <= 360, `the launcher fits a short screen ({height})`)
+	local dexButton = find(function(object)
+		return object.ClassName == "TextButton" and object.Parent == gui and object.Text == "Dex"
+	end, first)
+	local shownAt = dexButton.Position
+	table.clear(modules.Motion.Tweens)
+	launcher.Enter(0.3)
+	local drop = modules.Motion.Tweens[#modules.Motion.Tweens]
+	assert(drop.Object == dexButton and drop.Info.Delay == 0.3, "the Dex button drops in after the delay")
+	assert(dexButton.Position == shownAt, "back where it was")
 	local unload = row("Unload Dex")
 	assert(unload.Parent.ClassName == "Frame", "the settings rows don't scroll away")
 	assert(row("Covered").Parent.ClassName == "ScrollingFrame", "the apps scroll")
@@ -557,7 +627,13 @@ end
 
 -- The loading screen says when Dex couldn't start
 do
-	local LoadingScreen = load("Shell", "LoadingScreen")
+	modules.Theme.color("Accent"):set(roblox.Color3.fromRGB(92, 140, 255))
+	local LoadingScreen = load("Shell", "LoadingScreen", {
+		game = game(false),
+		Color3 = roblox.Color3,
+		ColorSequence = roblox.ColorSequence,
+		ColorSequenceKeypoint = roblox.ColorSequenceKeypoint,
+	})
 	local scope = Scope.new()
 	local first = #made
 	local setProgress, _, fail = LoadingScreen(scope, instance("Folder"), "NewDex")

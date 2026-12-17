@@ -19,6 +19,7 @@ local GRIP = if TOUCH then 20 else 8
 local RESIZER = if TOUCH then 28 else 16
 local TAB = if TOUCH then Vector2.new(24, 56) else Vector2.new(16, 48)
 local SNAP = 24
+local ENTER_STAGGER = 0.12 -- Seconds between windows coming in as Dex starts
 local MIN_WIDTH, MIN_HEIGHT = Geometry.MIN_WIDTH, Geometry.MIN_HEIGHT
 
 local Workspace = {}
@@ -326,8 +327,8 @@ function Workspace:_undock(window)
 	window.Docked:set(nil)
 end
 
--- Docks a window on a side, at index or at the bottom, and shows that side
-function Workspace:_dock(window, name, index: number?)
+-- Docks a window on a side, at index or at the bottom, and shows that side. Animates unless animate is false.
+function Workspace:_dock(window, name, index: number?, animate: boolean?)
 	self:_undock(window)
 	local side = self._sides[name]
 	window.Docked:set(name)
@@ -336,7 +337,7 @@ function Workspace:_dock(window, name, index: number?)
 	Motion.set(window.Scale, { Scale = 1 })
 	side.Hidden:set(false)
 	self:_makeRoom(name)
-	self:_layout(true)
+	self:_layout(animate ~= false)
 end
 
 -- The size a floating window is shown at on this screen
@@ -473,6 +474,48 @@ function Workspace:IsShown(window): boolean
 		end
 	end
 	return true
+end
+
+--[[
+	Opens windows as Dex starts. Docked windows slide in from their edge one after another, after
+	delay seconds, and floating ones settle in. The windows are laid out where they end up first, so
+	none of them moves again when the next one arrives.
+]]
+function Workspace:Enter(windows, delay: number?)
+	self._entering = true
+	for _, window in windows do
+		window.Open:set(true)
+	end
+	self._entering = false
+	if not Motion.isActive() then
+		return
+	end
+
+	local screen = self:_screen()
+	local wait = delay or 0
+	local tabs = {}
+	for _, window in windows do
+		local info = Motion.delayed(Motion.Enter, wait)
+		local frame, side = window.Frame, window.Docked:get()
+		if side then
+			local target = frame.Position
+			local x = if side == "Left" then -frame.Size.X.Offset else screen.X
+			Motion.set(frame, { Position = UDim2.fromOffset(x, target.Y.Offset) })
+			Motion.to(frame, info, { Position = target })
+			-- The side's tab comes out with its first window
+			local tab = self._sides[side].Tab
+			if tab and not tabs[tab] then
+				tabs[tab] = true
+				local tabTarget = tab.Position
+				Motion.set(tab, { Position = UDim2.new(tabTarget.X.Scale, 0, 0.5, 0) })
+				Motion.to(tab, info, { Position = tabTarget })
+			end
+		else
+			Motion.set(window.Scale, { Scale = 0.9 })
+			Motion.to(window.Scale, Motion.delayed(Motion.Settle, wait), { Scale = 1 })
+		end
+		wait += ENTER_STAGGER
+	end
 end
 
 --- options: Title, Size, Dock ("Left" or "Right"), Build(scope, content). Returns the window: its Open
@@ -614,7 +657,8 @@ function Workspace:AddWindow(options)
 				if window.Home == "Left" then -width else screen.X,
 				screen.Y * (index - 1) / count
 			)
-			self:_dock(window, window.Home, index)
+			-- Workspace:Enter slides it in itself
+			self:_dock(window, window.Home, index, not self._entering)
 		elseif open then
 			local position = window.LastPosition or (self:_screen() - self:_floatSize(window)) / 2
 			self:_float(window, position)

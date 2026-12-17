@@ -131,9 +131,11 @@ local function start()
 	end
 	-- Above the game's own interface, so it can be inspected while it's open, but below Dex's menus and dialogs
 	local shellGui = New(scope, "ScreenGui", { Name = "Dex_Shell", DisplayOrder = 99990, Parent = playerGui })
+	-- Shown when Dex has loaded, with the windows
 	local launcherGui = New(scope, "ScreenGui", {
 		Name = "Dex_Launcher",
 		DisplayOrder = 99995,
+		Enabled = false,
 		IgnoreGuiInset = true,
 		Parent = playerGui,
 	})
@@ -369,7 +371,7 @@ local function start()
 		end
 	end
 
-	Launcher(scope, launcherGui, {
+	local launcher = Launcher(scope, launcherGui, {
 		Apps = apps,
 		OnUnload = function()
 			-- Portable Dex keeps saved scripts only until it's unloaded, and comes back when the player rejoins
@@ -399,9 +401,11 @@ local function start()
 	if scope:IsDestroyed() then
 		return
 	end
-	explorer.Open:set(true)
-	propertiesWindow.Open:set(true)
+	-- As the loading screen fades, the Explorer and Properties slide in and the Dex button drops in
 	closeLoading()
+	launcherGui.Enabled = true
+	launcher.Enter(0.3)
+	windows:Enter({ explorer, propertiesWindow }, 0.1)
 end
 
 -- If anything fails, say so instead of leaving the loading screen up, then clean up what was made

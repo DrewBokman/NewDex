@@ -197,4 +197,13 @@ return function(scope, gui: ScreenGui, options)
 			end
 		end
 	end)
+
+	return {
+		--- Drops the button in from above the screen after delay seconds, as Dex starts
+		Enter = function(delay: number)
+			local shown = button.Position
+			Motion.set(button, { Position = UDim2.new(0.5, 0, 0, -button.Size.Y.Offset - 8) })
+			Motion.to(button, Motion.delayed(Motion.Settle, delay), { Position = shown })
+		end,
+	}
 end

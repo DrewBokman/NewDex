@@ -5,7 +5,8 @@ local TweenService = game:GetService("TweenService")
 
 local State = require(script.Parent.Parent.Core.State)
 
-local Out, Quad, Quart = Enum.EasingDirection.Out, Enum.EasingStyle.Quad, Enum.EasingStyle.Quart
+local Out = Enum.EasingDirection.Out
+local Back, Quad, Quart, Quint = Enum.EasingStyle.Back, Enum.EasingStyle.Quad, Enum.EasingStyle.Quart, Enum.EasingStyle.Quint
 
 local Motion = {
 	Enabled = State.value(true),
@@ -14,6 +15,10 @@ local Motion = {
 	Fast = TweenInfo.new(0.1, Quad, Out),
 	Normal = TweenInfo.new(0.18, Quart, Out),
 	Slow = TweenInfo.new(0.26, Quart, Out),
+	--- Longer and softer, for what comes in as Dex starts
+	Enter = TweenInfo.new(0.55, Quint, Out),
+	--- Overshoots a little, then settles
+	Settle = TweenInfo.new(0.45, Back, Out),
 }
 
 GuiService:GetPropertyChangedSignal("ReducedMotionEnabled"):Connect(function()
@@ -70,6 +75,11 @@ function Motion.to(object: Instance, info: TweenInfo, properties, onDone: (() ->
 		tween:Destroy()
 	end)
 	tween:Play()
+end
+
+--- The same animation, starting after delay seconds
+function Motion.delayed(info: TweenInfo, delay: number): TweenInfo
+	return TweenInfo.new(info.Time, info.EasingStyle, info.EasingDirection, 0, false, delay)
 end
 
 --- scale is the object's UIScale
