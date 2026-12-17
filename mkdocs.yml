@@ -52,12 +52,14 @@ nav:
   - Getting started:
       - Install and configure: Setup.md
       - Portable Dex: Portable.md
+      - Adonis: Adonis.md
   - Features:
       - Remote Spy: RemoteSpy.md
       - Code execution: CodeExecution.md
   - Reference:
       - Server API: Api.md
       - How it works: Architecture.md
+      - Changelog: Changelog.md
   - Improvements over the old Dex: Improvements.md
 
 markdown_extensions:

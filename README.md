@@ -74,6 +74,13 @@ Need it without any setup? `NewDexPortable.rbxm` (also in the
 **StarterGui**, with no ranks and no server part. It's for testing: everything runs on the
 player's own client, and edits don't replicate. See [docs/Portable.md](docs/Portable.md).
 
+### Adonis
+
+Using Adonis? `Server-NewDex.rbxm` (in the
+[latest release](https://github.com/DrewBokman/NewDex/releases/latest)) replaces Adonis's Dex with
+NewDex: `:dex` keeps its admin level, and admin levels decide what players get. Put it in
+**Adonis_Loader > Config > Plugins**. See [docs/Adonis.md](docs/Adonis.md).
+
 ## Documentation
 
 The documentation is published at **https://drewbokman.github.io/NewDex/**. Its sources are in
@@ -82,10 +89,12 @@ The documentation is published at **https://drewbokman.github.io/NewDex/**. Its 
 - [Setup and configuration](docs/Setup.md)
 - [Server API](docs/Api.md)
 - [Portable Dex](docs/Portable.md)
+- [Adonis](docs/Adonis.md)
 - [Remote Spy](docs/RemoteSpy.md)
 - [Code execution](docs/CodeExecution.md)
 - [Improvements over the old Dex](docs/Improvements.md)
 - [How it works](docs/Architecture.md)
+- [Changelog](docs/Changelog.md)
 
 ## Development
 
@@ -108,18 +117,28 @@ rojo build -o NewDexPortable.rbxm portable.project.json
 ```
 
 ```bash
+rojo build -o NewDexModule.rbxm module.project.json
+```
+
+```bash
+rojo build -o Server-NewDex.rbxm adonis.project.json
+```
+
+```bash
 selene generate-roblox-std
 ```
 
 ```bash
-selene src
+selene src module adonis
 ```
 
 ```bash
 for test in tests/*.spec.luau; do lune run "$test"; done
 ```
 
-`default.project.json` builds the model you install. `place.project.json` builds a test place
+`default.project.json` builds the model you install. `module.project.json` builds NewDex as a
+MainModule that other scripts load, and `adonis.project.json` builds the Adonis plugin with that
+module bundled. `place.project.json` builds a test place
 with NewDex in ServerScriptService, which you can also serve with `rojo serve place.project.json`.
 The Lune tests check modules that run outside Roblox, some of them on fake instances: permissions,
 the server's actions, sessions and server view, the Remote Spy formatter and queue, code execution
