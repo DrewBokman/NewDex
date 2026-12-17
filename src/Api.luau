@@ -24,7 +24,7 @@ local Permissions = require(root.Server.Permissions)
 local RemoteSpy = require(root.Server.RemoteSpy)
 local ServerContext = require(root.Server.ServerContext)
 
-local VERSION = "1.5.0"
+local VERSION = "1.5.1"
 local MAX_LOG_HISTORY = 500
 local MAX_LOG_LENGTH = 4000 -- Bytes of a server message that are kept, the rest is cut
 local LOG_INTERVAL = 0.1 -- Server output is sent to Dex users in batches, this often

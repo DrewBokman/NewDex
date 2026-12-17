@@ -3,6 +3,28 @@
 
 return {
 	{
+		Version = "1.5.1",
+		Date = "December 17, 2026",
+		Sections = {
+			{
+				Title = "Changed",
+				Blocks = {
+					{ Title = "Changing the theme is one step", Text = "Every color changes to the new mode together, so nothing is drawn for a moment with some of the old mode's colors.", Bullet = true },
+					{ Title = "Several changes at once show once", Text = "Opening a script, bringing back a draft, Remote Spy's \"Show only this remote\" and the sequence editor's add, delete and reset each update the window once, instead of showing a moment with half of the change. Opening a saved script no longer flashes it as unsaved.", Bullet = true },
+				},
+			},
+			{
+				Title = "For developers",
+				Blocks = {
+					{ Title = "Working on the interface", Text = "Working on the interface explains how Dex's interface is built: States, scopes, components, the theme and adding a window.", Bullet = true },
+					{ Title = "State.batch", Text = "Sets several States as one change, so their observers are told once.", Bullet = true },
+					{ Title = "Types are checked", Text = "Files that start with --!strict are checked with luau-lsp in CI, with lune run scripts/types.", Bullet = true },
+					{ Title = "Smaller pieces", Text = "The window manager is split into its parts in Shell/Workspace, and Boot holds how Dex starts, its windows and its extensions.", Bullet = true },
+				},
+			},
+		},
+	},
+	{
 		Version = "1.5.0",
 		Date = "December 16, 2026",
 		Sections = {

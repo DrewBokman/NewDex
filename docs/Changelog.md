@@ -3,6 +3,29 @@
 Each release's files are on [GitHub](https://github.com/DrewBokman/NewDex/releases). NewDex
 reports its version as `NewDex.Version`.
 
+## 1.5.1
+
+*December 17, 2026* · [Release](https://github.com/DrewBokman/NewDex/releases/tag/v1.5.1)
+
+### Changed
+
+- **Changing the theme is one step.** Every color changes to the new mode together, so nothing is
+  drawn for a moment with some of the old mode's colors.
+- **Several changes at once show once.** Opening a script, bringing back a draft, Remote Spy's
+  "Show only this remote" and the sequence editor's add, delete and reset each update the window
+  once, instead of showing a moment with half of the change. Opening a saved script no longer
+  flashes it as unsaved.
+
+### For developers
+
+- **Working on the interface.** [Working on the interface](UI.md) explains how Dex's interface is
+  built: States, scopes, components, the theme and adding a window.
+- **`State.batch`.** Sets several States as one change, so their observers are told once.
+- **Types are checked.** Files that start with `--!strict` are checked with luau-lsp in CI, with
+  `lune run scripts/types`.
+- **Smaller pieces.** The window manager is split into its parts in `Shell/Workspace`, and `Boot`
+  holds how Dex starts, its windows and its extensions.
+
 ## 1.5.0
 
 *December 16, 2026* · [Release](https://github.com/DrewBokman/NewDex/releases/tag/v1.5.0)
