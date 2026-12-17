@@ -1,9 +1,12 @@
+--!strict
 
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local Theme = require(script.Parent.Parent.Theme)
 
-return function(scope, props): TextLabel
-	local merged = {
+--- A TextLabel in the theme's font and text color. props are set after those.
+return function(scope: Scope.Scope, props: New.Props): TextLabel
+	local merged: New.Props = {
 		Name = "Label",
 		Font = Theme.Font,
 		TextColor3 = Theme.color("Text"),

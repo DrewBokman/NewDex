@@ -1,5 +1,7 @@
+--!strict
 local ClassIcons = require(script.Parent.Parent.Data.InstanceIcons)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local Theme = require(script.Parent.Parent.Theme)
 
 local CLASS_SHEET = "rbxassetid://117023139832275" -- IF this ever gets deleted, the image is in contributors and in a comment in my PR. - krampuszc
@@ -48,8 +50,8 @@ function Icon.setMisc(image: ImageLabel, name: string)
 end
 
 --- Creates an empty icon. Props are applied to its ImageLabel.
-function Icon.new(scope, props): ImageLabel
-	local merged = {
+function Icon.new(scope: Scope.Scope, props: New.Props): ImageLabel
+	local merged: New.Props = {
 		Name = "Icon",
 		ImageColor3 = Theme.color("IconTint"),
 		ImageRectSize = Vector2.new(Icon.Size, Icon.Size),

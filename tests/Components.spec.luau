@@ -180,7 +180,15 @@ local tree = {
 			SequenceEditor = "SequenceEditor",
 		},
 	},
-	Core = { Batch = "Batch", Input = "Input", New = "New", Sequence = "Sequence", State = "State", Window = "Window" },
+	Core = {
+		Batch = "Batch",
+		Input = "Input",
+		New = "New",
+		Scope = "Scope",
+		Sequence = "Sequence",
+		State = "State",
+		Window = "Window",
+	},
 	Theme = { Motion = "Motion", Sounds = "Sounds" },
 }
 tree.Components.Parent = tree
@@ -235,6 +243,7 @@ modules.New = load("Core/New", tree.Core)
 modules.Sequence = load("Core/Sequence", tree.Core)
 modules.Window = load("Core/Window", tree.Core)
 modules.Batch = load("Core/Batch", tree.Core)
+modules.Scope = load("Core/Scope", tree.Core)
 
 local drags = {}
 modules.Input = {

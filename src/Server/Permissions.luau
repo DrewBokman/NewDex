@@ -1,3 +1,4 @@
+--!strict
 --[[
 	Works out players' ranks from the config, and whether a rank allows a feature.
 
@@ -10,23 +11,60 @@ export type Place = {
 	CreatorId: number,
 }
 
+-- A rule of Config.Groups: members at MinRank or above in the group get Rank
+type GroupRule = { GroupId: any, MinRank: any, Rank: any }
+
+--[[
+	What it reads of Config. It's written by hand, so values are checked before they're used.
+]]
+export type Config = {
+	Users: any,
+	Groups: any,
+	OwnerRank: any,
+	StudioRank: any,
+	GetRank: any,
+	Features: { [string]: any }?,
+}
+
 local Permissions = {}
 Permissions.__index = Permissions
 
+type Data = {
+	_config: Config,
+	_place: Place,
+	_ranks: { [Player]: number? }, -- Worked out when they join
+	_overrides: { [Player]: number? }, -- Set at run time
+	_warned: { [GroupRule]: boolean }, -- Group rules whose MinRank was too low, warned about once
+}
+type Self = typeof(setmetatable({} :: Data, Permissions))
+
+-- What it offers. A plain table type, so modules can describe the part they use.
+export type Permissions = {
+	Compute: (self: Permissions, player: Player) -> number?,
+	Load: (self: Permissions, player: Player) -> (),
+	Forget: (self: Permissions, player: Player) -> (),
+	SetOverride: (self: Permissions, player: Player, rank: number?) -> (),
+	GetRank: (self: Permissions, player: Player) -> number?,
+	RankAllows: (self: Permissions, rank: number?, feature: string) -> boolean,
+	Allows: (self: Permissions, player: Player, feature: string) -> boolean,
+	IsEnabled: (self: Permissions, feature: string) -> boolean,
+}
+
 --- Creates the rank table for a config. place describes where the game runs.
-function Permissions.new(config, place: Place)
-	return setmetatable({
+function Permissions.new(config: Config, place: Place): Permissions
+	local self: Self = setmetatable({
 		_config = config,
 		_place = place,
 		_ranks = {}, -- Player -> number, worked out when they join
 		_overrides = {}, -- Player -> number?, set at run time
 		_warned = {}, -- Group rules whose MinRank was too low, warned about once
-	}, Permissions)
+	} :: Data, Permissions)
+	return self :: any
 end
 
 --- The rank Users gives a player: by user id, or by username in any case, such as
 --- { [123456789] = 3, ["Builderman"] = 2 }. A username only matches while the player has it.
-local function userRank(users, player): number?
+local function userRank(users: any, player: Player): number?
 	if type(users) ~= "table" then
 		return nil
 	end
@@ -50,7 +88,7 @@ end
 --- The lowest role rank a group rule matches: its MinRank, 1 by default, but never below 1. Players
 --- outside the group, and players whose lookup failed, have role rank 0, so only members can match.
 --- A rule set lower is warned about once, and so is a MinRank that isn't a number, which matches nobody.
-function Permissions:_minimumRank(rule): number
+function Permissions._minimumRank(self: Self, rule: GroupRule): number
 	local minimum = rule.MinRank
 	if minimum == nil then
 		return 1
@@ -70,7 +108,7 @@ function Permissions:_minimumRank(rule): number
 end
 
 --- Yields for group lookups. Works out the rank the config gives a player.
-function Permissions:Compute(player): number?
+function Permissions.Compute(self: Self, player: Player): number?
 	local config, place = self._config, self._place
 	local rank = higher(nil, userRank(config.Users, player))
 
@@ -82,7 +120,7 @@ function Permissions:Compute(player): number?
 		rank = higher(rank, config.OwnerRank)
 	end
 
-	local groupRanks = {}
+	local groupRanks: { [number]: number } = {}
 	local function groupRank(groupId: number): number
 		if groupRanks[groupId] == nil then
 			local ok, result = pcall(player.GetRankInGroup, player, groupId)
@@ -95,7 +133,7 @@ function Permissions:Compute(player): number?
 		rank = higher(rank, config.OwnerRank)
 	end
 
-	for _, rule in config.Groups or {} do
+	for _, rule: GroupRule in config.Groups or {} do
 		if type(rule) == "table" and type(rule.GroupId) == "number" then
 			if groupRank(rule.GroupId) >= self:_minimumRank(rule) then
 				rank = higher(rank, rule.Rank)
@@ -116,22 +154,22 @@ function Permissions:Compute(player): number?
 end
 
 --- Yields. Stores the player's rank; call when they join.
-function Permissions:Load(player)
+function Permissions.Load(self: Self, player: Player)
 	self._ranks[player] = self:Compute(player)
 end
 
-function Permissions:Forget(player)
+function Permissions.Forget(self: Self, player: Player)
 	self._ranks[player] = nil
 	self._overrides[player] = nil
 end
 
 --- Sets a rank that replaces the computed one, or removes it with nil.
-function Permissions:SetOverride(player, rank: number?)
+function Permissions.SetOverride(self: Self, player: Player, rank: number?)
 	self._overrides[player] = rank
 end
 
 --- The player's rank, or nil if they have none.
-function Permissions:GetRank(player): number?
+function Permissions.GetRank(self: Self, player: Player): number?
 	local override = self._overrides[player]
 	if override ~= nil then
 		return override
@@ -140,17 +178,17 @@ function Permissions:GetRank(player): number?
 end
 
 --- Whether the rank meets the feature's minimum. Unknown and disabled features are refused.
-function Permissions:RankAllows(rank: number?, feature: string): boolean
+function Permissions.RankAllows(self: Self, rank: number?, feature: string): boolean
 	local minimum = self._config.Features and self._config.Features[feature]
 	return rank ~= nil and type(minimum) == "number" and rank >= minimum
 end
 
-function Permissions:Allows(player, feature: string): boolean
+function Permissions.Allows(self: Self, player: Player, feature: string): boolean
 	return self:RankAllows(self:GetRank(player), feature)
 end
 
 --- Whether the feature is turned on for anyone
-function Permissions:IsEnabled(feature: string): boolean
+function Permissions.IsEnabled(self: Self, feature: string): boolean
 	local features = self._config.Features
 	return features ~= nil and type(features[feature]) == "number"
 end

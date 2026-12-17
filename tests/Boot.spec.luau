@@ -38,6 +38,11 @@ local modules = {
 	["Components.Editors"] = function() end,
 	["Components.Menu"] = { close = function() end },
 	["Stores.Settings"] = {},
+	-- Required only for their types
+	["Core.Scope"] = {},
+	["Stores.Logs"] = {},
+	["Stores.ServerAccess"] = {},
+	["Shell.Workspace.Types"] = {},
 	["Stores.Contexts"] = {
 		new = function(_, options)
 			contexts = { Client = options.Client, Server = options.Server, Current = State.value("Client"), Options = options }

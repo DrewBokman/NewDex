@@ -1,12 +1,14 @@
+--!strict
 -- List that only creates the rows you can see, and reuses them when scrolling
 
 local Batch = require(script.Parent.Parent.Core.Batch)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 local Window = require(script.Parent.Parent.Core.Window)
 
-local function isSame(a, b): boolean
+local function isSame(a: any, b: any): boolean
 	return a == b
 end
 
@@ -14,31 +16,52 @@ end
 	Items: State of an array
 	RowHeight
 	CreateRow(scope, item, container): item is a State, nil when the row isn't used
-	Equal(a, b): optional
+	Equal(a, b): optional, whether a row showing a can show b without being told
 	MinWidth: State, scrolls sideways below this width
 	Follow: stay at the bottom, for logs
-	Props
+	Props: set on the ScrollingFrame
 ]]
-return function(scope, options)
+export type Options = {
+	Items: State.State<{ any }>,
+	RowHeight: number,
+	CreateRow: (scope: Scope.Scope, item: State.State<any>, container: Frame) -> (),
+	Equal: ((a: any, b: any) -> boolean)?,
+	MinWidth: State.State<number>?,
+	Follow: boolean?,
+	Name: string?,
+	Props: New.Props?,
+}
+
+--- What it returns
+export type VirtualList = {
+	Frame: ScrollingFrame,
+	ScrollTo: (self: VirtualList, index: number, centered: boolean?) -> (),
+	IndexAt: (self: VirtualList, position: Vector2 | Vector3) -> number?,
+}
+
+-- A row that's made: its frame, the State of the item it shows, and the index of that item, if it shows one
+type Row = { Container: Frame, Item: State.State<any>, Index: number? }
+
+return function(scope: Scope.Scope, options: Options): VirtualList
 	local items, rowHeight = options.Items, options.RowHeight
 	local equal = options.Equal or isSame
 	local minWidth = options.MinWidth or State.value(0)
-	local pool = {}
+	local pool: { Row } = {}
 	local following = options.Follow == true
 	local laidOutCount, laidOutWidth, laidOutView = -1, -1, Vector2.new(-1, -1)
 
-	local frame = New(scope, "ScrollingFrame", {
+	local frame: ScrollingFrame = New(scope, "ScrollingFrame", {
 		Name = options.Name or "VirtualList",
 		ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
 		ScrollBarImageColor3 = Theme.color("Border"),
 		ScrollBarThickness = 6,
 		VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
 	})
-	for property, value in options.Props or {} do
+	for property, value in (options.Props or {}) :: New.Props do
 		(frame :: any)[property] = value
 	end
 
-	local function setWidth(container)
+	local function setWidth(container: Frame)
 		local scrolls = minWidth:get() > frame.AbsoluteWindowSize.X
 		container.Size = scrolls and UDim2.fromOffset(minWidth:get(), rowHeight) or UDim2.new(1, 0, 0, rowHeight)
 	end
@@ -68,7 +91,7 @@ return function(scope, options)
 
 	local function grow(capacity: number)
 		while #pool < capacity do
-			local item = State.value(nil)
+			local item = State.value(nil :: any)
 			local container = New(scope, "Frame", { Name = "Row", Visible = false, Parent = frame })
 			setWidth(container)
 			table.insert(pool, { Container = container, Item = item, Index = nil })
@@ -83,7 +106,7 @@ return function(scope, options)
 		grow(math.min(Window.capacity(rowHeight, view), #list))
 
 		-- Reuse rows that scrolled out of view
-		local placed, free = {}, {}
+		local placed: { [number]: Row }, free: { Row } = {}, {}
 		for _, row in pool do
 			if row.Index and row.Index >= first and row.Index <= last then
 				placed[row.Index] = row
@@ -92,9 +115,10 @@ return function(scope, options)
 			end
 		end
 		for index = first, last do
-			local row = placed[index]
-			if not row then
-				row = table.remove(free)
+			-- Free rows never have an index that's shown, so one taken from them is moved into place
+			local row: Row? = placed[index] or table.remove(free)
+			assert(row, "the pool has a row for every index shown")
+			if row.Index ~= index then
 				row.Index = index
 				row.Container.Position = UDim2.fromOffset(0, (index - 1) * rowHeight)
 				row.Container.Visible = true
@@ -126,10 +150,10 @@ return function(scope, options)
 	end)
 	request()
 
-	local controller = { Frame = frame }
+	local controller = { Frame = frame } :: VirtualList
 
 	--- Scrolls just enough to show a row, or puts it in the middle of the view if centered is true
-	function controller:ScrollTo(index: number, centered: boolean?)
+	function controller.ScrollTo(_self: VirtualList, index: number, centered: boolean?)
 		layout()
 		local position, view = frame.CanvasPosition, frame.AbsoluteWindowSize.Y
 		local y = Window.reveal(index, rowHeight, position.Y, view)
@@ -141,7 +165,7 @@ return function(scope, options)
 	end
 
 	--- Returns the index of the row at a screen position, or nil.
-	function controller:IndexAt(position: Vector2 | Vector3): number?
+	function controller.IndexAt(_self: VirtualList, position: Vector2 | Vector3): number?
 		local x, y = position.X - frame.AbsolutePosition.X, position.Y - frame.AbsolutePosition.Y
 		local view = frame.AbsoluteWindowSize
 		if x < 0 or y < 0 or x >= view.X or y >= view.Y then

@@ -42,8 +42,18 @@ local function cloneModel(instance: Instance): Model?
 	return model
 end
 
---- context: Viewed (State), Overlay, GetPath(instance) and Close
-return function(scope, content: Frame, context)
+--[[
+	What the app is given: the instance to show, the ScreenGui for its menu, a way to get an instance's path
+	for its menu, and a way to close its window
+]]
+export type Context = {
+	Viewed: State.State<Instance?>,
+	Overlay: ScreenGui,
+	GetPath: (instance: Instance) -> string,
+	Close: () -> (),
+}
+
+return function(scope, content: Frame, context: Context)
 	local viewed = context.Viewed
 	local autoRotate, autoRefresh, locked = State.value(true), State.value(false), State.value(false)
 	local rotationX, rotationY, zoom = -0.3, 0.6, 1

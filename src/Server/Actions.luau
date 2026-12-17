@@ -1,3 +1,4 @@
+--!strict
 --[[
 	What Dex's client can ask the server to do to the game.
 
@@ -13,6 +14,42 @@ local CollectionService = game:GetService("CollectionService")
 
 -- Changing these could give someone else's rank, or remove a player without the rank check in destroy
 local LOCKED_PLAYER_PROPERTIES = { parent = true, userid = true, name = true }
+
+--[[
+	A player's session, from when they're given Dex until they leave (see Api.Give):
+	- Id: also put on their copy of Dex, so a copy can tell messages for it from old ones
+	- Clipboard: the copies they made
+	- Rank: their rank when they were given Dex
+	- Features: [feature] = whether their copy has it
+	- Gui: their copy
+	- Revoked: Dex was taken away. Their requests are refused.
+	- Closed: they unloaded Dex. Nothing is sent to them, but their requests still work.
+	- Notified: they were told that their rank allows more
+]]
+export type Session = {
+	Id: number,
+	Clipboard: { Instance },
+	Rank: number,
+	Features: { [string]: boolean },
+	Gui: Instance?,
+	Revoked: boolean?,
+	Closed: boolean?,
+	Notified: boolean?,
+}
+
+-- An action: args are what the client sent, checked by the action itself
+export type Action = (session: Session, args: { any }, player: Player) -> any
+
+-- What the actions need of the other server modules (see new)
+export type Context = {
+	Permissions: { GetRank: (self: any, player: Player) -> number? },
+	ServerContext: {
+		changed: (instance: Instance) -> (),
+		request: (player: Player, ...any) -> ...any,
+	},
+	LogHistory: { any },
+	HoldsDex: ((instance: Instance) -> boolean)?,
+}
 
 local Actions = {}
 
@@ -69,13 +106,14 @@ local function topOf(instance: PVInstance): Vector3
 	return cframe.Position + Vector3.new(0, height / 2, 0)
 end
 
-function Actions.new(context)
+function Actions.new(context: Context): { [string]: Action }
 	local permissions, serverContext = context.Permissions, context.ServerContext
 
 	-- Errors if removing or moving the instance would take NewDex with it
+	local holdsDex = context.HoldsDex
 	local function assertMovable(instance: Instance)
 		assert(
-			not (context.HoldsDex and context.HoldsDex(instance)),
+			not (holdsDex and holdsDex(instance)),
 			"It contains Dex's own instances, which can't be moved or removed."
 		)
 	end
@@ -83,7 +121,7 @@ function Actions.new(context)
 	-- Errors if a copy of the instance would include NewDex, such as its Dex_Client with every extension
 	local function assertCopyable(instance: Instance)
 		assert(
-			not (context.HoldsDex and context.HoldsDex(instance)),
+			not (holdsDex and holdsDex(instance)),
 			"It contains Dex's own instances, which can't be copied."
 		)
 	end
@@ -94,7 +132,7 @@ function Actions.new(context)
 			args: the target and the offset from the Explorer's settings. With Server Authority, only the
 			server can move characters, so Dex teleports from here then.
 		]]
-		teleport = function(_session, args, player: Player)
+		teleport = function(_session, args: { any }, player: Player)
 			local target = assertInstance(args[1], "The target")
 			assert(
 				target:IsA("PVInstance") and not target:IsA("WorldRoot") and not target:IsA("Terrain"),
@@ -106,15 +144,15 @@ function Actions.new(context)
 			end
 			local character = player.Character
 			local root = character and character:FindFirstChild("HumanoidRootPart")
-			assert(root and root:IsA("BasePart"), "Your character hasn't spawned.")
+			assert(character and root and root:IsA("BasePart"), "Your character hasn't spawned.")
 			local position = topOf(target :: PVInstance) + Vector3.new(0, TELEPORT_HEIGHT, 0) + offset
 			character:PivotTo(CFrame.new(position) * root.CFrame.Rotation)
 			return true
 		end,
-		destroy = function(_session, args, player: Player)
+		destroy = function(_session, args: { any }, player: Player)
 			local target = assertInstance(args[1], "The target")
 			if target:IsA("Player") then
-				local theirs, ours = permissions:GetRank(target), permissions:GetRank(player)
+				local theirs: number?, ours: number? = permissions:GetRank(target), permissions:GetRank(player)
 				assert(
 					target ~= player and (theirs == nil or (ours ~= nil and theirs < ours)),
 					`You can't remove {target.DisplayName} (@{target.Name}), their rank isn't lower than yours.`
@@ -124,12 +162,12 @@ function Actions.new(context)
 			target:Destroy()
 			return true
 		end,
-		clearclipboard = function(session)
+		clearclipboard = function(session: Session)
 			session.Clipboard = {}
 			return true
 		end,
 		-- args: target, parent, and whether a parent was sent
-		duplicate = function(_session, args)
+		duplicate = function(_session, args: { any })
 			local target = assertInstance(args[1], "The target")
 			local parent = parentArgument(args[2], args[3])
 			assertCopyable(target)
@@ -138,16 +176,16 @@ function Actions.new(context)
 			waitForReplication()
 			return new
 		end,
-		copy = function(session, args)
+		copy = function(session: Session, args: { any })
 			local target = assertInstance(args[1], "The target")
 			assertCopyable(target)
 			local new = assert(target:Clone(), "This instance can't be copied.")
 			table.insert(session.Clipboard, new)
 			return true -- Can't return the copy, it isn't parented
 		end,
-		paste = function(session, args)
+		paste = function(session: Session, args: { any })
 			local parent = assertInstance(args[1], "The parent")
-			local pasted = {}
+			local pasted: { Instance } = {}
 			for _, original in session.Clipboard do
 				local cloned = original:Clone()
 				cloned.Parent = parent
@@ -156,7 +194,7 @@ function Actions.new(context)
 			waitForReplication()
 			return pasted
 		end,
-		setproperty = function(_session, args)
+		setproperty = function(_session, args: { any })
 			local target, property, value = assertInstance(args[1], "The target"), args[2], args[3]
 			assert(type(property) == "string", "Invalid property.")
 
@@ -186,7 +224,7 @@ function Actions.new(context)
 			end
 			return true
 		end,
-		setpropertyattribute = function(_session, args)
+		setpropertyattribute = function(_session, args: { any })
 			local target, name, value = assertInstance(args[1], "The target"), args[2], args[3]
 			assert(type(name) == "string", "Invalid attribute.")
 			if value == nil then
@@ -196,7 +234,7 @@ function Actions.new(context)
 			return true
 		end,
 		-- Sets a property or attribute to nil
-		clear = function(_session, args)
+		clear = function(_session, args: { any })
 			local target, name, isAttribute = assertInstance(args[1], "The target"), args[2], args[3]
 			assert(type(name) == "string", "Invalid name.")
 			if isAttribute then
@@ -208,7 +246,7 @@ function Actions.new(context)
 			return true
 		end,
 		-- Done here because the client might not have every child streamed in
-		ungroup = function(_session, args)
+		ungroup = function(_session, args: { any })
 			local model = assertInstance(args[1], "The model")
 			assert(model:IsA("Model") and not model:IsA("WorldRoot"), "Only models can be ungrouped.")
 			assertMovable(model)
@@ -222,7 +260,7 @@ function Actions.new(context)
 			return children
 		end,
 		-- args: class name, parent, and whether a parent was sent
-		instancenew = function(_session, args)
+		instancenew = function(_session, args: { any })
 			local className = args[1]
 			assert(type(className) == "string" and #className <= 100, "Invalid class name.")
 			local parent = parentArgument(args[2], args[3])
@@ -232,13 +270,13 @@ function Actions.new(context)
 			waitForReplication()
 			return new
 		end,
-		addtag = function(_session, args)
+		addtag = function(_session, args: { any })
 			local target, tag = assertInstance(args[1], "The target"), args[2]
 			assert(type(tag) == "string" and tag ~= "" and #tag <= 100, "Invalid tag.")
 			CollectionService:AddTag(target, tag)
 			return true
 		end,
-		removetag = function(_session, args)
+		removetag = function(_session, args: { any })
 			local target, tag = assertInstance(args[1], "The target"), args[2]
 			assert(type(tag) == "string", "Invalid tag.")
 			CollectionService:RemoveTag(target, tag)
@@ -247,7 +285,7 @@ function Actions.new(context)
 		getserverloghistory = function()
 			return context.LogHistory
 		end,
-		servercontext = function(_session, args, player: Player)
+		servercontext = function(_session, args: { any }, player: Player)
 			return serverContext.request(player, table.unpack(args, 1, table.maxn(args)))
 		end,
 	}

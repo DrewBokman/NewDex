@@ -5,7 +5,7 @@ local State = require(script.Parent.State)
 
 export type Props = { [string]: any }
 -- What New needs from a Core.Scope
-type Owner = { Add: (self: any, object: any) -> any, Connect: (self: any, event: any, handler: any) -> any }
+type Owner = { Add: <T>(self: any, object: T) -> T, Connect: (self: any, event: any, handler: any) -> any }
 
 local DEFAULTS: { [string]: Props } = {
 	Frame = { BorderSizePixel = 0, BackgroundTransparency = 1 },

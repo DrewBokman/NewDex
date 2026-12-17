@@ -1,3 +1,4 @@
+--!strict
 -- Makes the windows of Dex's own apps, and gives each app the stores it uses. Apps don't know each other, so
 -- what one does to another, such as View Model in the Explorer's menu, is connected here.
 
@@ -13,14 +14,57 @@ local ExplorerApp = require(script.Parent.Parent.Apps.Explorer)
 local Menu = require(script.Parent.Parent.Components.Menu)
 local ModelViewerApp = require(script.Parent.Parent.Apps.ModelViewer)
 local PropertiesApp = require(script.Parent.Parent.Apps.Properties)
+local Logs = require(script.Parent.Parent.Stores.Logs)
+local Scope = require(script.Parent.Parent.Core.Scope)
+local ServerAccess = require(script.Parent.Parent.Stores.ServerAccess)
 local Settings = require(script.Parent.Parent.Stores.Settings)
 local SettingsApp = require(script.Parent.Parent.Apps.Settings)
 local State = require(script.Parent.Parent.Core.State)
+local WorkspaceTypes = require(script.Parent.Parent.Shell.Workspace.Types)
+
+type Window = WorkspaceTypes.Window
+
+-- What this needs of the Shell's Workspace
+export type Workspace = {
+	AddWindow: (self: any, options: WorkspaceTypes.Options) -> Window,
+}
+
+--- What create is given (see create)
+export type Options = {
+	API: any,
+	Version: string,
+	Portable: boolean,
+	Overlay: ScreenGui,
+	Logs: Logs.Logs,
+	Client: Contexts.ClientContext,
+	Server: Contexts.ServerContext,
+	ServerAccess: ServerAccess.ServerAccess,
+	OnSettingsChanged: () -> (),
+}
+
+--- A launcher entry for a window
+export type App = {
+	Name: string,
+	Open: State.State<boolean>,
+	SetOpen: (open: boolean) -> (),
+	Show: () -> (),
+	IsShown: () -> boolean,
+}
+
+--- What create returns
+export type Made = {
+	Apps: { App },
+	Contexts: Contexts.Contexts,
+	Console: any,
+	ConsoleWindow: Window,
+	Explorer: Window,
+	Properties: Window,
+}
 
 local Windows = {}
 
 --- A launcher entry for a window
-function Windows.toApp(name, window)
+function Windows.toApp(name: string, window: Window): App
 	return {
 		Name = name,
 		Open = window.Open,
@@ -41,12 +85,12 @@ end
 	Returns { Apps, Contexts, Console, ConsoleWindow, Explorer, Properties }. Apps are the launcher's entries.
 	Console is what its app returned.
 ]]
-function Windows.create(scope, windows, options)
+function Windows.create(scope: Scope.Scope, windows: Workspace, options: Options): Made
 	local api, overlay, isPortable = options.API, options.Overlay, options.Portable
 	local logs, client, server, serverAccess = options.Logs, options.Client, options.Server, options.ServerAccess
-	local viewed = State.value(nil)
+	local viewed = State.value(nil :: Instance?)
 	local settingsOpened = State.value(0)
-	local explorer, propertiesWindow, modelWindow, settingsWindow
+	local explorer: Window, propertiesWindow: Window, modelWindow: Window, settingsWindow: Window
 	local contexts = Contexts.new(scope, {
 		Client = client,
 		Server = server,
@@ -174,7 +218,7 @@ function Windows.create(scope, windows, options)
 					if category == "ScriptEditor" then
 						return -- The editor reads its settings as it needs them
 					end
-					for _, context in { client, server } do
+					for _, context: Contexts.Context<any> in { client, server } :: { any } do
 						if category == "Explorer" then
 							context.Tree:Refresh()
 						else
@@ -203,7 +247,7 @@ function Windows.create(scope, windows, options)
 			ChangelogApp(windowScope, content, { Releases = Changelog })
 		end,
 	})
-	for _, context in { client, server } do
+	for _, context: Contexts.Context<any> in { client, server } :: { any } do
 		scope:Add(propertiesWindow.Open:onChange(function()
 			context.Selection.Pick:set(nil)
 		end))

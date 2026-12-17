@@ -1,3 +1,4 @@
+--!strict
 --[[
 	NewDex server
 
@@ -67,14 +68,23 @@ Api.Permissions = Permissions.new(Config, {
 	- Closed: they unloaded Dex. Nothing is sent to them, but their requests still work.
 	- Notified: they were told that their rank allows more
 ]]
-local sessions = {}
+type Session = Actions.Session
+
+-- A line of server output, as Dex's console is sent it
+type LogEntry = { message: string, messageType: Enum.MessageType, timestamp: number, links: { any }? }
+
+-- The remotes Dex's clients use, made by makeRemotes
+type Remotes = { Event: RemoteFunction, Log: RemoteEvent, Spy: RemoteEvent }
+
+local sessions: { [Player]: Session } = {}
 local nextSession = 0
-local givenGuis = setmetatable({}, { __mode = "k" }) -- Copies of Dex given to players
-local logHistory = {}
-local remotes = {}
+-- Copies of Dex given to players. Weak, so ones that are destroyed are forgotten.
+local givenGuis: { [Instance]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+local logHistory: { LogEntry } = {}
+local remotes: Remotes = {} :: any
 
 -- Whether the player's copy of Dex is still open, so it can be sent things
-local function isOpen(session): boolean
+local function isOpen(session: Session): boolean
 	return not session.Revoked and not session.Closed
 end
 
@@ -143,7 +153,7 @@ local function makeRemotes()
 	-- Clients never fire these. Without a listener, the server would keep what they send in a queue.
 	remotes.Log.OnServerEvent:Connect(function() end)
 	remotes.Spy.OnServerEvent:Connect(function() end)
-	for _, remote in remotes do
+	for _, remote: Instance in { remotes.Event, remotes.Log, remotes.Spy } :: { Instance } do
 		remote.Parent = ReplicatedStorage
 	end
 end
@@ -153,7 +163,7 @@ makeRemotes()
 Api.RemoteSpy = RemoteSpy.new({
 	Config = Config.RemoteSpy,
 	Format = require(extensions.RemoteSpy.Format),
-	Excluded = { [remotes.Event] = true, [remotes.Log] = true, [remotes.Spy] = true },
+	Excluded = { [remotes.Event :: Instance] = true, [remotes.Log :: Instance] = true, [remotes.Spy :: Instance] = true },
 	Event = remotes.Spy,
 	CanWatch = function(player)
 		return sessions[player] ~= nil and isOpen(sessions[player]) and Api.Permissions:Allows(player, "RemoteSpy")
@@ -173,7 +183,7 @@ end
 
 -- args: whether to record, and the filters from the Remote Spy window (see RemoteSpy:Watch).
 -- Stopping is always allowed.
-local function remoteSpyAction(_session, args, player: Player)
+local function remoteSpyAction(_session: Session, args: { any }, player: Player)
 	if args[1] ~= true then
 		Api.RemoteSpy:Unwatch(player)
 		return true
@@ -196,9 +206,10 @@ end
 
 -- Every copy of Dex the player has, including empty ones left by copies that unloaded
 local function findGuis(player: Player): { Instance }
-	local found = {}
+	local found: { Instance } = {}
 	local playerGui = player:FindFirstChildOfClass("PlayerGui")
-	for _, child in if playerGui then playerGui:GetChildren() else {} do
+	local children: { Instance } = if playerGui then playerGui:GetChildren() else {}
+	for _, child in children do
 		if child.Name == "Dex_Client" then
 			table.insert(found, child)
 		end
@@ -279,10 +290,10 @@ function Api.Give(player: Player): boolean
 	ServerContext.remove(player)
 	Api.RemoteSpy:Unwatch(player)
 	nextSession += 1
-	local session = {
+	local session: Session = {
 		Id = nextSession,
 		Clipboard = {},
-		Rank = Api.Permissions:GetRank(player),
+		Rank = Api.Permissions:GetRank(player) :: number, -- They have one, as they're allowed Dex
 		Features = {},
 	}
 
@@ -291,7 +302,8 @@ function Api.Give(player: Player): boolean
 	local gui = template:Clone()
 	local main = gui.main_NewDex
 	-- Only what they can use, the client can read everything it's given
-	for feature, extension in { RemoteSpy = "RemoteSpy", CodeExecution = "CodeExecution" } do
+	local extensionOf: { [string]: string } = { RemoteSpy = "RemoteSpy", CodeExecution = "CodeExecution" }
+	for feature, extension in extensionOf do
 		session.Features[feature] = Api.Permissions:Allows(player, feature)
 		if not session.Features[feature] then
 			local found = main.Extensions:FindFirstChild(extension)
@@ -310,7 +322,8 @@ function Api.Give(player: Player): boolean
 		if type(sounds.Volume) == "number" then
 			gui:SetAttribute("SoundVolume", sounds.Volume)
 		end
-		for name, id in if type(sounds.Custom) == "table" then sounds.Custom else {} do
+		local custom: { [any]: any } = if type(sounds.Custom) == "table" then sounds.Custom else {}
+		for name, id in custom do
 			if type(name) == "string" and (type(id) == "string" or type(id) == "number") then
 				gui:SetAttribute(`Sound{name}`, id)
 			end
@@ -328,18 +341,18 @@ end
 --- Sent by a copy of Dex when the player unloads it, with the session id the copy was given. Server
 --- output stops going to them, but the session is kept, so requests still on their way aren't
 --- refused. An id that isn't the current session's is ignored: that copy was already replaced.
-Api.Actions.close = function(session, args, player: Player)
+Api.Actions.close = function(session: Session, args: { any }, player: Player)
 	if args[1] ~= session.Id or session.Closed then
 		return false
 	end
 	session.Closed = true
 	ServerContext.remove(player)
 	Api.RemoteSpy:Unwatch(player)
-	destroyLater({ session.Gui })
+	destroyLater({ session.Gui :: Instance })
 	return true
 end
 
-local lastRefusal = {}
+local lastRefusal: { [Player]: number } = {}
 
 -- Server output goes to every Dex user, so repeated refusals are only warned once in a while
 local function refuse(player: Player, reason: string)
@@ -353,7 +366,7 @@ local function refuse(player: Player, reason: string)
 	end
 end
 
-remotes.Event.OnServerInvoke = function(player: Player, action, ...)
+remotes.Event.OnServerInvoke = function(player: Player, action: any, ...: any): any
 	local session = sessions[player]
 	if not session then
 		refuse(player, "used Dex without being given it")
@@ -378,8 +391,8 @@ remotes.Event.OnServerInvoke = function(player: Player, action, ...)
 		error(`Unknown action: {action}`, 0)
 	end
 
-	local args = table.pack(...)
-	args.n = nil
+	local args: { any } = table.pack(...) :: any
+	(args :: any).n = nil
 	if action == "servercontext" then
 		return run(session, args, player)
 	end
@@ -427,7 +440,7 @@ local function flushLogs()
 end
 
 --- Adds a message to the next batch, or counts it as dropped once this second's limits are reached
-local function queueLog(entry)
+local function queueLog(entry: LogEntry)
 	local now = os.clock()
 	if now - logStream.Window >= 1 then
 		logStream.Window, logStream.Count, logStream.Characters = now, 0, 0
@@ -445,8 +458,8 @@ local function queueLog(entry)
 	end
 end
 
-LogService.MessageOut:Connect(function(message, messageType)
-	local entry = { message = shorten(message), messageType = messageType, timestamp = os.time() }
+LogService.MessageOut:Connect(function(message: string, messageType: Enum.MessageType)
+	local entry: LogEntry = { message = shorten(message), messageType = messageType, timestamp = os.time() }
 	-- Instances printed by code run with Dex, which the console links to
 	local links = Printed.take(message)
 	if links then
@@ -461,7 +474,7 @@ LogService.MessageOut:Connect(function(message, messageType)
 	end
 end)
 
-local lastCommand = {}
+local lastCommand: { [Player]: number } = {}
 local function onCommand(player: Player)
 	-- The chat command can arrive twice: as a TextChatCommand and from Player.Chatted
 	local now = os.clock()
@@ -472,8 +485,8 @@ local function onCommand(player: Player)
 	Api.Give(player)
 end
 
-local commands = {}
-for _, command in Config.ChatCommands or {} do
+local commands: { [string]: boolean } = {}
+for _, command: string in (Config.ChatCommands or {}) :: { string } do
 	commands[string.lower(command)] = true
 end
 
@@ -484,7 +497,7 @@ local function onPlayerAdded(player: Player)
 		Api.Permissions:Forget(player)
 		return
 	end
-	player.Chatted:Connect(function(message)
+	player.Chatted:Connect(function(message: string)
 		if commands[string.lower(string.match(message, "^%s*(.-)%s*$") or "")] then
 			onCommand(player)
 		end
@@ -514,7 +527,7 @@ function Api.start()
 			local chatCommand = Instance.new("TextChatCommand")
 			chatCommand.Name = `NewDex_{string.sub(command, 2)}`
 			chatCommand.PrimaryAlias = command
-			chatCommand.Triggered:Connect(function(source)
+			chatCommand.Triggered:Connect(function(source: TextSource)
 				local player = Players:GetPlayerByUserId(source.UserId)
 				if player then
 					onCommand(player)
@@ -528,7 +541,7 @@ function Api.start()
 	for _, player in Players:GetPlayers() do
 		task.spawn(onPlayerAdded, player)
 	end
-	Players.PlayerRemoving:Connect(function(player)
+	Players.PlayerRemoving:Connect(function(player: Player)
 		sessions[player] = nil
 		lastCommand[player] = nil
 		lastRefusal[player] = nil

@@ -1,6 +1,7 @@
+--!strict
 -- Dex's settings. Read when needed, as they can change at any time.
 
-return {
+local Settings = {
 	Explorer = {
 		Sorting = true,
 		TeleportToOffset = Vector3.zero,
@@ -27,3 +28,7 @@ return {
 		IndentGuides = true,
 	},
 }
+
+export type Settings = typeof(Settings)
+
+return Settings

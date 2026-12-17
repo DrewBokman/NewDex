@@ -1,3 +1,4 @@
+--!strict
 -- Client and server logs, one entry per line
 
 local LogService = game:GetService("LogService")
@@ -5,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Batch = require(script.Parent.Parent.Core.Batch)
 local Printed = require(script.Parent.Parent.Core.Printed)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local Server = require(script.Parent.Server)
 local State = require(script.Parent.Parent.Core.State)
 
@@ -15,14 +17,38 @@ local UPDATE_INTERVAL = 0.1
 local Logs = {}
 Logs.__index = Logs
 
+-- An instance in a line that the console can show: where it is in the line, and the instance on the client
+-- or a token for one on the server
+export type Link = { Start: number, Finish: number, Instance: Instance?, Token: number? }
+
+-- One line of a log
+export type Entry = {
+	Message: string, -- The whole message the line is from
+	Text: string,
+	Time: string, -- Only on the message's first line
+	Type: Enum.MessageType,
+	Links: { Link }?, -- The instances in the line that the console can show, from Printed
+	Context: string, -- "Client" or "Server"
+}
+
+type Data = {
+	Client: State.State<{ Entry }>,
+	Server: State.State<{ Entry }>,
+	_changed: { [string]: boolean },
+	_entries: { [string]: { Entry } },
+	_update: () -> (),
+}
+export type Logs = typeof(setmetatable({} :: Data, Logs))
+
 --- Collects logs until the scope is destroyed
-function Logs.new(scope)
-	local self = setmetatable({
+function Logs.new(scope: Scope.Scope): Logs
+	local self: Logs = setmetatable({
 		Client = State.value({}),
 		Server = State.value({}),
 		_changed = {},
 		_entries = { Client = {}, Server = {} },
-	}, Logs)
+		_update = function() end,
+	} :: Data, Logs)
 
 	self._update = Batch(scope, UPDATE_INTERVAL, function()
 		for context in self._changed do
@@ -122,8 +148,8 @@ end
 	message, and each line gets those inside it, with positions in the line. Links from the server
 	are checked, as anything could be sent.
 ]]
-function Logs.splitLinks(message: string, links: { any }?): { [number]: { any } }
-	local byLine = {}
+function Logs.splitLinks(message: string, links: { any }?): { [number]: { Link } }
+	local byLine: { [number]: { Link } } = {}
 	if type(links) ~= "table" then
 		return byLine
 	end
@@ -156,7 +182,7 @@ end
 
 --- Adds a message to a context's entries, one entry per line, up to LINE_LIMIT lines. links are the
 --- instances in it that the console can show, from Printed.
-function Logs:_add(context, message, messageType, timestamp, links)
+function Logs._add(self: Logs, context: string, message: string, messageType: Enum.MessageType, timestamp: number, links: { any }?)
 	local entries = self._entries[context]
 	local time = os.date("%H:%M:%S", timestamp)
 	-- Links count bytes of the message as printed, so they're dropped if there's a \r to remove
@@ -180,13 +206,13 @@ end
 
 --- Adds a message to a context's log now. For lines that don't come from LogService or the server, such as
 --- code that Dex runs. context is "Client" or "Server".
-function Logs:Add(context: string, message: string, messageType: Enum.MessageType)
+function Logs.Add(self: Logs, context: string, message: string, messageType: Enum.MessageType)
 	assert(self._entries[context], "The log must be Client or Server.")
 	self:_add(context, tostring(message), messageType, os.time())
 end
 
 --- Removes every entry of a context
-function Logs:Clear(context: string)
+function Logs.Clear(self: Logs, context: string)
 	self._entries[context] = {}
 	self._changed[context] = true
 	self._update()

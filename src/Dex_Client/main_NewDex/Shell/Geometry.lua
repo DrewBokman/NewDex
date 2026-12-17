@@ -1,3 +1,4 @@
+--!strict
 -- Sizes and positions for windows, docked sides and the launcher, worked out from numbers only
 
 local Geometry = {
@@ -14,6 +15,13 @@ export type Box = { Position: Vector2, Size: Vector2 }
 -- A line that shows what a window lined up with
 export type Guide = { Axis: string, At: number, From: number, To: number }
 type Line = { At: number, From: number?, To: number?, Center: boolean? }
+-- A side of the screen and its width, for Geometry.sideWidths
+type SideWidth = { Width: number, Shown: boolean }
+
+-- A Vector2's X or Y, by the axis's name
+local function on(vector: Vector2, axis: string): number
+	return if axis == "X" then vector.X else vector.Y
+end
 
 --- The size a floating window is shown at: the size it wants, but never larger than the screen
 function Geometry.floatSize(wanted: Vector2, screen: Vector2): Vector2
@@ -81,22 +89,22 @@ local function lines(axis: string, position: Vector2, size: Vector2, screen: Vec
 	local other = if axis == "X" then "Y" else "X"
 	local result: { Line } = {
 		{ At = 0 },
-		{ At = screen[axis] },
+		{ At = on(screen, axis) },
 	}
 	if centers then
-		table.insert(result, { At = screen[axis] / 2, From = 0, To = screen[other], Center = true })
+		table.insert(result, { At = on(screen, axis) / 2, From = 0, To = on(screen, other), Center = true })
 	end
 	if axis == "Y" and top and top > 0 then
 		table.insert(result, { At = top })
 	end
 	for _, box in boxes do
 		local at, extent = box.Position, box.Size
-		local near = position[other] < at[other] + extent[other] + distance
-			and at[other] < position[other] + size[other] + distance
+		local near = on(position, other) < on(at, other) + on(extent, other) + distance
+			and on(at, other) < on(position, other) + on(size, other) + distance
 		if near then
-			local from, to = at[other], at[other] + extent[other]
-			table.insert(result, { At = at[axis], From = from, To = to })
-			table.insert(result, { At = at[axis] + extent[axis], From = from, To = to })
+			local from, to = on(at, other), on(at, other) + on(extent, other)
+			table.insert(result, { At = on(at, axis), From = from, To = to })
+			table.insert(result, { At = on(at, axis) + on(extent, axis), From = from, To = to })
 		end
 	end
 	return result
@@ -107,7 +115,8 @@ end
 local function nearest(current: number, length: number, candidates: { Line }, ends: { number }, distance: number): (number?, Line?)
 	local start: number?, line: Line?, closest = nil, nil, math.huge
 	for _, candidate in candidates do
-		for _, ending in if candidate.Center then { length / 2 } else ends do
+		local offsets: { number } = if candidate.Center then { length / 2 } else ends
+		for _, ending in offsets do
 			local gap = math.abs(current + ending - candidate.At)
 			if gap <= distance and gap < closest then
 				start, line, closest = candidate.At - ending, candidate, gap
@@ -121,7 +130,7 @@ end
 -- lined up with
 local function guide(axis: string, line: Line, position: Vector2, size: Vector2): Guide
 	local other = if axis == "X" then "Y" else "X"
-	local from, to = position[other], position[other] + size[other]
+	local from, to = on(position, other), on(position, other) + on(size, other)
 	if line.From and line.To then
 		from, to = math.min(from, line.From), math.max(to, line.To)
 	end
@@ -136,19 +145,20 @@ end
 	to show, { { Axis, At, From, To } }.
 ]]
 function Geometry.snap(position: Vector2, size: Vector2, screen: Vector2, boxes: { Box }, distance: number, top: number?): (Vector2, { Guide })
-	local result, lined = { X = position.X, Y = position.Y }, {}
+	local result: { [string]: number }, lined: { [string]: Line } = { X = position.X, Y = position.Y }, {}
 	for _, axis in { "X", "Y" } do
 		local candidates = lines(axis, position, size, screen, boxes, distance, top, true)
-		local start, line = nearest(position[axis], size[axis], candidates, { 0, size[axis] }, distance)
-		if start then
+		local start, line = nearest(on(position, axis), on(size, axis), candidates, { 0, on(size, axis) }, distance)
+		if start and line then
 			result[axis] = start
 			lined[axis] = line
 		end
 	end
-	local snapped, guides = Vector2.new(result.X, result.Y), {}
+	local snapped: Vector2, guides: { Guide } = Vector2.new(result.X, result.Y), {}
 	for _, axis in { "X", "Y" } do
-		if lined[axis] then
-			table.insert(guides, guide(axis, lined[axis], snapped, size))
+		local line = lined[axis]
+		if line then
+			table.insert(guides, guide(axis, line, snapped, size))
 		end
 	end
 	return snapped, guides
@@ -160,19 +170,20 @@ end
 	the guides.
 ]]
 function Geometry.snapResize(position: Vector2, size: Vector2, screen: Vector2, boxes: { Box }, distance: number, top: number?): (Vector2, { Guide })
-	local result, lined = { X = size.X, Y = size.Y }, {}
+	local result: { [string]: number }, lined: { [string]: Line } = { X = size.X, Y = size.Y }, {}
 	for _, axis in { "X", "Y" } do
 		local candidates = lines(axis, position, size, screen, boxes, distance, top, false)
-		local start, line = nearest(position[axis] + size[axis], 0, candidates, { 0 }, distance)
-		if start then
-			result[axis] = start - position[axis]
+		local start, line = nearest(on(position, axis) + on(size, axis), 0, candidates, { 0 }, distance)
+		if start and line then
+			result[axis] = start - on(position, axis)
 			lined[axis] = line
 		end
 	end
-	local snapped, guides = Vector2.new(result.X, result.Y), {}
+	local snapped: Vector2, guides: { Guide } = Vector2.new(result.X, result.Y), {}
 	for _, axis in { "X", "Y" } do
-		if lined[axis] then
-			table.insert(guides, guide(axis, lined[axis], position, snapped))
+		local line = lined[axis]
+		if line then
+			table.insert(guides, guide(axis, line, position, snapped))
 		end
 	end
 	return snapped, guides
@@ -195,33 +206,34 @@ function Geometry.resizeBox(
 	distance: number,
 	top: number?
 ): (Vector2, Vector2, { Guide })
-	local low = { X = position.X, Y = position.Y }
-	local high = { X = position.X + size.X, Y = position.Y + size.Y }
-	local lined = {}
+	local low: { [string]: number } = { X = position.X, Y = position.Y }
+	local high: { [string]: number } = { X = position.X + size.X, Y = position.Y + size.Y }
+	local lined: { [string]: Line? } = {}
 	for _, axis in { "X", "Y" } do
-		local moving = direction[axis]
+		local moving = on(direction, axis)
 		if moving == 0 then
 			continue
 		end
 		local candidates = lines(axis, position, size, screen, boxes, distance, top, false)
 		if moving > 0 then
-			local edge = high[axis] + delta[axis]
+			local edge = high[axis] + on(delta, axis)
 			local snapped, line = nearest(edge, 0, candidates, { 0 }, distance)
-			high[axis] = math.max(snapped or edge, low[axis] + minimum[axis])
+			high[axis] = math.max(snapped or edge, low[axis] + on(minimum, axis))
 			lined[axis] = if snapped and high[axis] == snapped then line else nil
 		else
-			local edge = low[axis] + delta[axis]
+			local edge = low[axis] + on(delta, axis)
 			local snapped, line = nearest(edge, 0, candidates, { 0 }, distance)
-			low[axis] = math.min(snapped or edge, high[axis] - minimum[axis])
+			low[axis] = math.min(snapped or edge, high[axis] - on(minimum, axis))
 			lined[axis] = if snapped and low[axis] == snapped then line else nil
 		end
 	end
 	local newPosition = Vector2.new(low.X, low.Y)
 	local newSize = Vector2.new(high.X - low.X, high.Y - low.Y)
-	local guides = {}
+	local guides: { Guide } = {}
 	for _, axis in { "X", "Y" } do
-		if lined[axis] then
-			table.insert(guides, guide(axis, lined[axis], newPosition, newSize))
+		local line = lined[axis]
+		if line then
+			table.insert(guides, guide(axis, line, newPosition, newSize))
 		end
 	end
 	return newPosition, newSize, guides
@@ -263,8 +275,8 @@ end
 	not given) gets narrower first, down to MIN_WIDTH, then keep does. If they don't fit even at
 	MIN_WIDTH, they're left as they are: the caller hides one of them (see fitsBothSides).
 ]]
-function Geometry.sideWidths(sides, screenX: number, keep: string?)
-	local widths = {}
+function Geometry.sideWidths(sides: { [string]: SideWidth }, screenX: number, keep: string?): { [string]: number }
+	local widths: { [string]: number } = {}
 	for name, side in sides do
 		widths[name] = math.max(Geometry.MIN_WIDTH, math.min(side.Width, screenX * Geometry.MAX_SIDE))
 	end
@@ -273,7 +285,7 @@ function Geometry.sideWidths(sides, screenX: number, keep: string?)
 	end
 
 	local over = widths.Left + widths.Right - (screenX - Geometry.MIN_GAME)
-	local order = if keep == "Left" then { "Right", "Left" } else { "Left", "Right" }
+	local order: { string } = if keep == "Left" then { "Right", "Left" } else { "Left", "Right" }
 	for _, name in order do
 		if over <= 0 then
 			break

@@ -2,7 +2,7 @@
 -- Runs something later, once for all the requests made until then. For several States set at once, see State.batch.
 
 -- What this needs from a Core.Scope
-type Owner = { Add: (self: any, object: any) -> any }
+type Owner = { Add: <T>(self: any, object: T) -> T }
 
 --- Returns a function that requests a run. Slow runs happen less often, so they use at most 10% of the time.
 return function(scope: Owner, interval: number, run: () -> ()): () -> ()

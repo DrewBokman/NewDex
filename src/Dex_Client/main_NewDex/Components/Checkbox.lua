@@ -1,8 +1,10 @@
+--!strict
 -- A checkbox bound to a state of true, false, or nil for mixed values.
 
 local Corner = require(script.Parent.Corner)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local Sounds = require(script.Parent.Parent.Theme.Sounds)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
@@ -11,14 +13,23 @@ local SIZE = 16
 local REACH = Vector2.new(6, 5) -- How far around the box a click or tap still toggles it
 
 --[[
-	options: Value and Disabled states, OnToggled(newValue), Props. Returns the box, which Props apply to.
-	A disabled checkbox looks faded whatever its value, and doesn't toggle.
+	Value is nil for mixed values. OnToggled is called with the value asked for, and Value doesn't change until
+	it's set. Returns the box, which Props apply to. A disabled checkbox looks faded whatever its value, and
+	doesn't toggle.
 ]]
-return function(scope, options): TextButton
-	local value, disabled = options.Value, options.Disabled or State.value(false)
-	local dependencies = { value, disabled, Theme.Mode }
+export type Options = {
+	Value: State.State<boolean?>,
+	Disabled: State.State<boolean>?,
+	OnToggled: (value: boolean) -> (),
+	Name: string?,
+	Props: New.Props?,
+}
 
-	local scale
+return function(scope: Scope.Scope, options: Options): TextButton
+	local value, disabled = options.Value, options.Disabled or State.value(false)
+	local dependencies: { any } = { value, disabled, Theme.Mode }
+
+	local scale: UIScale
 	-- Asks for the opposite value, unless disabled
 	local function toggle()
 		if not disabled:get() then
@@ -27,7 +38,7 @@ return function(scope, options): TextButton
 		end
 	end
 
-	local props = {
+	local props: New.Props = {
 		Name = options.Name or "Checkbox",
 		BackgroundTransparency = State.computed(scope, dependencies, function(checked, isDisabled)
 			return if isDisabled and not checked then 0.5 else 0
@@ -46,7 +57,7 @@ return function(scope, options): TextButton
 		end),
 		TextSize = Theme.Text.Small,
 	}
-	for property, propValue in options.Props or {} do
+	for property, propValue in (options.Props or {}) :: New.Props do
 		props[property] = propValue
 	end
 

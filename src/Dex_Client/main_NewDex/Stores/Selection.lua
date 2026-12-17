@@ -1,23 +1,41 @@
+--!strict
+local Scope = require(script.Parent.Parent.Core.Scope)
 local State = require(script.Parent.Parent.Core.State)
 
 local Selection = {}
 Selection.__index = Selection
 
+-- What a property that's picking an instance wants
+export type Pick = {
+	Class: string,
+	OnPicked: (instance: any) -> (),
+	OnRejected: ((rejected: any) -> ())?, -- Called with an instance of another class
+}
+
+type Data = {
+	Items: State.State<{ any }>, -- Instances, or RemoteInstances on the server
+	Pick: State.State<Pick?>,
+	_map: { [any]: boolean },
+	_pivot: any,
+	_leaving: { [any]: boolean }?, -- [instance] = true for instances that left the game, until they're removed
+}
+export type Selection = typeof(setmetatable({} :: Data, Selection))
+
 --- Creates an empty selection. Instances which leave the game are removed from it, all at once at the end of the frame.
-function Selection.new(scope)
-	local self = setmetatable({
+function Selection.new(scope: Scope.Scope): Selection
+	local self: Selection = setmetatable({
 		Items = State.value({}),
-		--- { Class, OnPicked, OnRejected? } while a property is picking an instance
-		Pick = State.value(nil),
+		--- Set while a property is picking an instance
+		Pick = State.value(nil :: Pick?),
 		_map = {},
 		_pivot = nil,
-		_leaving = nil, -- [instance] = true for instances that left the game, until they're removed
-	}, Selection)
+		_leaving = nil,
+	} :: Data, Selection)
 
 	-- One connection per selected instance, kept for as long as it stays selected
-	local connections = {}
+	local connections: { [Instance]: RBXScriptConnection } = {}
 	scope:Add(self.Items:onChange(function(items)
-		local present = {}
+		local present: { [any]: boolean } = {}
 		for _, instance in items do
 			present[instance] = true
 		end
@@ -48,8 +66,8 @@ function Selection.new(scope)
 end
 
 --- pivot is where shift ranges start, defaults to the first instance
-function Selection:Set(instances: { Instance }, pivot: Instance?)
-	local map, items = {}, {}
+function Selection.Set(self: Selection, instances: { any }, pivot: any?)
+	local map: { [any]: boolean }, items: { any } = {}, {}
 	for _, instance in instances do
 		if not map[instance] then
 			map[instance] = true
@@ -62,12 +80,12 @@ function Selection:Set(instances: { Instance }, pivot: Instance?)
 	self.Items:set(items)
 end
 
-function Selection:Has(instance: Instance): boolean
+function Selection.Has(self: Selection, instance: any): boolean
 	return self._map[instance] == true
 end
 
 --- Adds or removes an instance and makes it the pivot.
-function Selection:Toggle(instance: Instance)
+function Selection.Toggle(self: Selection, instance: any)
 	local items = table.clone(self.Items:get())
 	local index = table.find(items, instance)
 	if index then
@@ -79,8 +97,8 @@ function Selection:Toggle(instance: Instance)
 end
 
 --- Removes a set of instances with a single change. The pivot stays if it's still selected.
-function Selection:_without(removed: { [any]: boolean })
-	local items, changed = {}, false
+function Selection._without(self: Selection, removed: { [any]: boolean })
+	local items: { any }, changed = {}, false
 	for _, instance in self.Items:get() do
 		if removed[instance] then
 			changed = true
@@ -96,11 +114,13 @@ end
 
 --- Removes an instance that left the game at the end of the frame, together with the others that left,
 --- so that clearing thousands of selected instances changes the selection only once.
-function Selection:_removeSoon(instance: Instance)
-	if not self._leaving then
-		self._leaving = {}
+function Selection._removeSoon(self: Selection, instance: Instance)
+	local leaving = self._leaving
+	if not leaving then
+		leaving = {}
+		self._leaving = leaving
 		task.defer(function()
-			local leaving = self._leaving
+			local leaving = self._leaving :: { [any]: boolean }
 			self._leaving = nil
 			for left in leaving do
 				if left:IsDescendantOf(game) then
@@ -110,17 +130,17 @@ function Selection:_removeSoon(instance: Instance)
 			self:_without(leaving)
 		end)
 	end
-	self._leaving[instance] = true
+	(leaving :: { [any]: boolean })[instance] = true
 end
 
 --- Removes one instance, keeping the pivot unless it was that instance.
-function Selection:Remove(instance: Instance)
+function Selection.Remove(self: Selection, instance: any)
 	self:_without({ [instance] = true })
 end
 
 --- Selects from the pivot to instance
-function Selection:SetRange(order: { Instance }, instance: Instance)
-	local from, to = table.find(order, self._pivot :: any), table.find(order, instance)
+function Selection.SetRange(self: Selection, order: { any }, instance: any)
+	local from, to = table.find(order, self._pivot), table.find(order, instance)
 	if not from or not to then
 		self:Set({ instance })
 		return

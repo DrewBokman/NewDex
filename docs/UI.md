@@ -278,8 +278,9 @@ instead.
 
 ## Types
 
-Files that start with `--!strict` are checked in CI: the core, the Workspace's parts, and any you add it to.
-`Core/State`, `Core/Scope` and `Core/Signal` export their types:
+Files that start with `--!strict` are checked in CI: the core, the stores, the shared components, the
+Workspace's parts, `Boot/Windows`, the server and `Api`, and any you add it to. `Core/State`, `Core/Scope`
+and `Core/Signal` export their types:
 
 ```lua
 local Scope = require(script.Parent.Parent.Core.Scope)
@@ -287,6 +288,13 @@ local State = require(script.Parent.Parent.Core.State)
 
 return function(scope: Scope.Scope, name: State.State<string>)
 ```
+
+Each store exports its own type, like `Selection.Selection`, and each component its `Options`. Each app
+exports the `Context` it's given, so `Boot/Windows` is checked against it.
+
+Luau's checker doesn't treat a class made with `setmetatable` as a plain table type, so a module can't
+describe only the part of a class it uses. That's why `State`, `Scope` and the server's `Permissions` export
+plain table types. Do the same for a new class when other modules use only part of it.
 
 Start new modules strict. If you make an old one strict, fix what that finds in the same change. Tests that
 load a module on its own have to fake each module it requires, also one it uses only for a type.

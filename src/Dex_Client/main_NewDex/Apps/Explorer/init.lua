@@ -12,6 +12,8 @@ local Label = require(script.Parent.Parent.Components.Label)
 local Navigation = require(script.Navigation)
 local New = require(script.Parent.Parent.Core.New)
 local Row = require(script.Row)
+local Selection = require(script.Parent.Parent.Stores.Selection)
+local ServerTree = require(script.Parent.Parent.Stores.ServerTree)
 local State = require(script.Parent.Parent.Core.State)
 local TextField = require(script.Parent.Parent.Components.TextField)
 local Theme = require(script.Parent.Parent.Theme)
@@ -39,9 +41,23 @@ local NAVIGATION_KEYS = {
 local NOT_FOR_SERVICES =
 	{ Cut = "cut", Copy = "copied", Duplicate = "duplicated", Group = "grouped", Delete = "deleted" }
 
---- context: Tree, Selection, Actions, API, Overlay, IsServer, ViewModel(instance), and Solid, which puts a
---- backing behind the toolbar for a see-through window
-return function(scope, content: Frame, context)
+--[[
+	What the app is given: a view's stores, the API dump, the ScreenGui for menus and dialogs, whether it's
+	the server view, what View Model does, and Solid, which puts a backing behind the toolbar for a
+	see-through window
+]]
+export type Context = {
+	Tree: InstanceTree.InstanceTree | ServerTree.ServerTree,
+	Selection: Selection.Selection,
+	Actions: any, -- The view's Actions.Instances, which apps can't name
+	API: any,
+	Overlay: ScreenGui,
+	IsServer: boolean,
+	ViewModel: (instance: Instance) -> (),
+	Solid: boolean?,
+}
+
+return function(scope, content: Frame, context: Context)
 	local tree, selection, actions = context.Tree, context.Selection, context.Actions
 	if context.Solid then
 		-- In a see-through window, only the list shows the game: the toolbar stays solid

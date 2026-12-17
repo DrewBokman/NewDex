@@ -594,7 +594,8 @@ end
 -- Contexts: a click in the world picks for a property, and the server session is kept while hidden
 
 do
-	local require = loader({ ["Stores/Server"] = FakeServer })
+	-- Contexts requires Properties and ServerAccess only for their types, and they need more of Roblox
+	local require = loader({ ["Stores/Server"] = FakeServer, ["Stores/Properties"] = {}, ["Stores/ServerAccess"] = {} })
 	local Contexts = require("Stores/Contexts")
 	local Selection = require("Stores/Selection")
 	local Signal = require("Core/Signal")

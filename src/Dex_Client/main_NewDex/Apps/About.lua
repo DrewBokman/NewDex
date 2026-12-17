@@ -7,8 +7,13 @@ local PADDING = 14
 local CARD_PADDING = 12
 local AVATAR = 30
 
---- context: Version, Credits (sections of people, see Data/Credits)
-return function(scope, content: Frame, context)
+-- A person is { Name, Role }, and Role can be left out
+export type Section = { Title: string, Highlight: boolean?, People: { { string } }? }
+
+--- What the app is given: Dex's version, and the credits (see Data/Credits)
+export type Context = { Version: string, Credits: { Section }? }
+
+return function(scope, content: Frame, context: Context)
 	local list = New(scope, "ScrollingFrame", {
 		Name = "About",
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,

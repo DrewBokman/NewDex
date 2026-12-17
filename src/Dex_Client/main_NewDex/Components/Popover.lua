@@ -1,9 +1,11 @@
+--!strict
 local Button = require(script.Parent.Button)
 local Corner = require(script.Parent.Corner)
 local Input = require(script.Parent.Parent.Core.Input)
 local Label = require(script.Parent.Label)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local Theme = require(script.Parent.Parent.Theme)
 
 local HEADER, FOOTER = 34, 44
@@ -25,7 +27,16 @@ end
 	when OnApply is given. It dims what's behind it, and shrinks to fit small screens.
 	options: Title, Size, OnApply, OnReset?, Build(scope, body)
 ]]
-return function(parentScope, overlay: ScreenGui, options)
+export type Options = {
+	Title: string,
+	Size: Vector2, -- Of the body, where Build puts the popover's contents
+	OnApply: (() -> ())?,
+	OnReset: (() -> ())?,
+	Build: (scope: Scope.Scope, body: Frame) -> (),
+	Name: string?,
+}
+
+return function(parentScope: Scope.Scope, overlay: ScreenGui, options: Options)
 	local scope = parentScope:Child()
 	local size = options.Size + Vector2.new(0, HEADER + if options.OnApply then FOOTER else 8)
 	local screen = overlay.AbsoluteSize
@@ -104,10 +115,10 @@ return function(parentScope, overlay: ScreenGui, options)
 		Size = UDim2.new(1, 0, 0, HEADER),
 		Parent = panel,
 		On = {
-			InputBegan = function(input)
+			InputBegan = function(input: InputObject)
 				if Input.isPrimary(input) then
 					local start = holder.Position
-					Input.drag(scope, input, function(_, delta)
+					Input.drag(scope, input, function(_, delta: Vector2)
 						holder.Position = place(Vector2.new(start.X.Offset + delta.X, start.Y.Offset + delta.Y))
 					end)
 				end
@@ -129,8 +140,9 @@ return function(parentScope, overlay: ScreenGui, options)
 		Parent = panel,
 	})
 
-	if options.OnApply then
-		local function button(text, x, anchor, variant, onActivated)
+	local onApply = options.OnApply
+	if onApply then
+		local function button(text: string, x: number, anchor: number, variant: string, onActivated: () -> ())
 			Button(scope, {
 				Variant = variant,
 				OnActivated = function()
@@ -148,12 +160,13 @@ return function(parentScope, overlay: ScreenGui, options)
 			})
 		end
 		button("Apply", -14, 1, "Primary", function()
-			options.OnApply()
+			onApply()
 			close()
 		end)
 		button("Cancel", -102, 1, "Secondary", close)
-		if options.OnReset then
-			button("Reset", 14, 0, "Secondary", options.OnReset)
+		local onReset = options.OnReset
+		if onReset then
+			button("Reset", 14, 0, "Secondary", onReset)
 		end
 	end
 	options.Build(scope, body)

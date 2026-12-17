@@ -1,3 +1,4 @@
+--!strict
 --[[
 	Records calls made to the game's remotes and sends them to the players watching.
 
@@ -27,19 +28,91 @@ local MAX_PATH = 1000 -- Characters of an ignored remote path
 local MAX_ERROR = 2000 -- Characters kept of the error an invoke raised
 local MAX_CHARACTERS = 100000 -- Per watcher each second, so large calls can't flood them
 
+-- What it reads of Config.RemoteSpy
+export type Config = {
+	IgnoredNames: { string }?,
+	MaxDepth: number?,
+	MaxEntries: number?,
+	MaxCallsPerSecond: number?,
+}
+
+-- What it uses of the RemoteSpy extension's Format module
+export type Format = {
+	arguments: (args: { any }, count: number, options: any) -> { string },
+	types: (args: { any }, count: number) -> { string },
+	path: (instance: Instance) -> string,
+}
+
+--- See new
+export type Options = {
+	Config: Config?,
+	Format: Format,
+	Excluded: { [Instance]: boolean }?,
+	Event: RemoteEvent,
+	CanWatch: ((player: Player) -> boolean)?,
+}
+
+-- A recorded call, as watchers are sent it
+export type Call = {
+	Id: number,
+	Time: number,
+	Direction: string, -- "ToServer" or "ToClient"
+	Method: string,
+	Remote: string, -- Its path
+	Name: string,
+	ClassName: string,
+	Player: string?,
+	UserId: number?,
+	Arguments: { string },
+	Types: { string },
+	Omitted: number,
+	Error: string?,
+	Returned: { string }?,
+	ReturnedOmitted: number?,
+}
+
+-- A player who watches: what's queued for them, and their limits and filters
+type Watcher = {
+	Queue: { Call },
+	Dropped: number,
+	Sent: number,
+	Characters: number,
+	Window: number,
+	Ignored: { [string]: boolean },
+	OnlyMine: boolean,
+}
+
+-- A call described by _begin, and the watchers it's for
+type Pending = { Call: Call, Targets: { [Player]: Watcher } }
+
 local RemoteSpy = {}
 RemoteSpy.__index = RemoteSpy
+
+type Data = {
+	_config: Config,
+	_format: Format,
+	_excluded: { [Instance]: boolean },
+	_event: RemoteEvent,
+	_canWatch: (player: Player) -> boolean,
+	_ignored: { [string]: boolean }, -- Remote names from IgnoredNames
+	_watchers: { [Player]: Watcher },
+	_connections: { [Instance]: RBXScriptConnection },
+	_listeners: { RBXScriptConnection },
+	_nextId: number,
+	_flush: RBXScriptConnection?,
+}
+export type RemoteSpy = typeof(setmetatable({} :: Data, RemoteSpy))
 
 --- options: Config (the RemoteSpy config), Format (the Format module), Excluded (instances to
 --- never record), Event (the RemoteEvent that carries calls to watchers) and CanWatch, a
 --- function(player): boolean checked before each send.
-function RemoteSpy.new(options)
-	local config = options.Config or {}
-	local ignored = {}
-	for _, name in config.IgnoredNames or {} do
+function RemoteSpy.new(options: Options): RemoteSpy
+	local config: Config = options.Config or {}
+	local ignored: { [string]: boolean } = {}
+	for _, name in (config.IgnoredNames or {}) :: { string } do
 		ignored[name] = true
 	end
-	local self = setmetatable({
+	local self: RemoteSpy = setmetatable({
 		_config = config,
 		_format = options.Format,
 		_excluded = options.Excluded or {},
@@ -48,16 +121,16 @@ function RemoteSpy.new(options)
 			return true
 		end,
 		_ignored = ignored,
-		_watchers = {}, -- Player -> { Queue, Dropped, Sent, Characters, Window, Ignored, OnlyMine }
-		_connections = {}, -- Remote -> RBXScriptConnection
+		_watchers = {},
+		_connections = {},
 		_listeners = {},
 		_nextId = 1,
 		_flush = nil,
-	}, RemoteSpy)
+	} :: Data, RemoteSpy)
 	return self
 end
 
-function RemoteSpy:_formatOptions()
+function RemoteSpy._formatOptions(self: RemoteSpy): { [string]: number? }
 	return {
 		MaxDepth = self._config.MaxDepth,
 		MaxEntries = self._config.MaxEntries,
@@ -65,13 +138,13 @@ function RemoteSpy:_formatOptions()
 	}
 end
 
-function RemoteSpy:_shouldRecord(remote: Instance): boolean
+function RemoteSpy._shouldRecord(self: RemoteSpy, remote: Instance): boolean
 	return not self._excluded[remote] and not self._ignored[remote.Name]
 end
 
 --- Values as Luau, within Format's limits. Returns them, their types, and how many values were
 --- left out.
-function RemoteSpy:_describe(values)
+function RemoteSpy._describe(self: RemoteSpy, values: any): ({ string }, { string }, number)
 	local Format = self._format
 	local count = values.n or #values
 	local formatted = Format.arguments(values, count, self:_formatOptions())
@@ -79,7 +152,7 @@ function RemoteSpy:_describe(values)
 end
 
 --- Starts a new second for a watcher's limits once the last one is over
-local function refreshWindow(watcher, now: number)
+local function refreshWindow(watcher: Watcher, now: number)
 	if now - watcher.Window >= 1 then
 		watcher.Window, watcher.Sent, watcher.Characters = now, 0, 0
 	end
@@ -88,7 +161,7 @@ end
 --- How many more calls can be queued for a watcher: what's left of this second's limit after
 --- what was sent and what's queued, and never more than QUEUE_LIMIT between flushes. None once
 --- the calls queued this second reach MAX_CHARACTERS.
-function RemoteSpy:_room(watcher, now: number): number
+function RemoteSpy._room(self: RemoteSpy, watcher: Watcher, now: number): number
 	refreshWindow(watcher, now)
 	if watcher.Characters >= MAX_CHARACTERS then
 		return 0
@@ -98,9 +171,9 @@ function RemoteSpy:_room(watcher, now: number): number
 end
 
 --- About how many characters a call takes to send
-local function size(call): number
+local function size(call: Call): number
 	local total = #call.Remote + #(call.Error or "")
-	for _, list in { call.Arguments, call.Types, call.Returned or {} } do
+	for _, list: { string } in { call.Arguments, call.Types, call.Returned or {} } do
 		for _, text in list do
 			total += #text
 		end
@@ -113,7 +186,14 @@ end
 	watchers, or nil if there are none. Watchers without room have it counted as dropped. Nothing
 	is queued until _finish, so an invoke can be described before its handler runs.
 ]]
-function RemoteSpy:_begin(remote: Instance, direction: string, method: string, player: Player?, args)
+function RemoteSpy._begin(
+	self: RemoteSpy,
+	remote: Instance,
+	direction: string,
+	method: string,
+	player: Player?,
+	args: any
+): Pending?
 	if next(self._watchers) == nil or not self:_shouldRecord(remote) then
 		return nil
 	end
@@ -126,7 +206,7 @@ function RemoteSpy:_begin(remote: Instance, direction: string, method: string, p
 	-- Each watcher's client records the events the server sends to it
 	local delivered = direction == "ToClient" and remote:IsA("BaseRemoteEvent")
 	local now = os.clock()
-	local targets = {}
+	local targets: { [Player]: Watcher } = {}
 	for viewer, watcher in self._watchers do
 		if
 			(next(watcher.Ignored) ~= nil and watcher.Ignored[getPath()])
@@ -145,7 +225,7 @@ function RemoteSpy:_begin(remote: Instance, direction: string, method: string, p
 		return nil
 	end
 	local arguments, types, omitted = self:_describe(args)
-	local call = {
+	local call: Call = {
 		Id = self._nextId,
 		Time = Workspace:GetServerTimeNow(),
 		Direction = direction,
@@ -165,7 +245,7 @@ end
 
 --- Adds what an invoke returned (a table.pack result), or problem, the text of the error it
 --- raised, to a call from _begin. Then queues the call for its watchers.
-function RemoteSpy:_finish(pending, result, problem: string?)
+function RemoteSpy._finish(self: RemoteSpy, pending: Pending, result: any, problem: string?)
 	local call = pending.Call
 	if problem then
 		call.Error = string.sub(problem, 1, MAX_ERROR)
@@ -191,30 +271,38 @@ end
 --- args is a table.pack result. result, if given, is a table.pack of what an invoke returned.
 --- Watchers make the code that repeats the call from Remote, Method and Arguments. An event
 --- sent to a watcher, or to every player, isn't sent to them again: their client records it.
-function RemoteSpy:Log(remote: Instance, direction: string, method: string, player: Player?, args, result)
+function RemoteSpy.Log(
+	self: RemoteSpy,
+	remote: Instance,
+	direction: string,
+	method: string,
+	player: Player?,
+	args: any,
+	result: any?
+)
 	local pending = self:_begin(remote, direction, method, player, args)
 	if pending then
 		self:_finish(pending, result)
 	end
 end
 
-function RemoteSpy:_listen(remote: Instance)
+function RemoteSpy._listen(self: RemoteSpy, remote: Instance)
 	if self._connections[remote] or not remote:IsA("BaseRemoteEvent") or not self:_shouldRecord(remote) then
 		return
 	end
-	self._connections[remote] = (remote :: RemoteEvent).OnServerEvent:Connect(function(player, ...)
+	self._connections[remote] = (remote :: RemoteEvent).OnServerEvent:Connect(function(player: Player, ...)
 		self:Log(remote, "ToServer", "FireServer", player, table.pack(...))
 	end)
 end
 
-function RemoteSpy:_start()
-	local function visit(instance)
+function RemoteSpy._start(self: RemoteSpy)
+	local function visit(instance: Instance)
 		pcall(self._listen, self, instance)
 	end
 	table.insert(self._listeners, game.DescendantAdded:Connect(visit))
 	table.insert(
 		self._listeners,
-		game.DescendantRemoving:Connect(function(instance)
+		game.DescendantRemoving:Connect(function(instance: Instance)
 			local connection = self._connections[instance]
 			if connection then
 				connection:Disconnect()
@@ -232,7 +320,7 @@ function RemoteSpy:_start()
 	end
 
 	local elapsed = 0
-	self._flush = RunService.Heartbeat:Connect(function(delta)
+	self._flush = RunService.Heartbeat:Connect(function(delta: number)
 		elapsed += delta
 		if elapsed >= FLUSH_INTERVAL then
 			elapsed = 0
@@ -241,15 +329,16 @@ function RemoteSpy:_start()
 	end)
 end
 
-function RemoteSpy:_stop()
+function RemoteSpy._stop(self: RemoteSpy)
 	for _, connection in self._connections do
 		connection:Disconnect()
 	end
 	for _, connection in self._listeners do
 		connection:Disconnect()
 	end
-	if self._flush then
-		self._flush:Disconnect()
+	local flush = self._flush
+	if flush then
+		flush:Disconnect()
 		self._flush = nil
 	end
 	table.clear(self._connections)
@@ -257,7 +346,7 @@ function RemoteSpy:_stop()
 end
 
 -- Sends each watcher what was queued for them, up to their limit for this second
-function RemoteSpy:_send()
+function RemoteSpy._send(self: RemoteSpy)
 	local perSecond = self._config.MaxCallsPerSecond or 120
 	local now = os.clock()
 	for player, watcher in table.clone(self._watchers) do
@@ -285,7 +374,7 @@ end
 --- A watcher's filters from their client, checked because a client can send anything. Returns
 --- the ignored remote paths as a set, and whether only their own calls are wanted.
 local function readFilters(filters: any): ({ [string]: boolean }, boolean)
-	local ignored = {}
+	local ignored: { [string]: boolean } = {}
 	if type(filters) ~= "table" then
 		return ignored, false
 	end
@@ -309,7 +398,7 @@ end
 	are calls other players sent or received. Calling it again while they watch replaces their
 	filters, unless filters is nil.
 ]]
-function RemoteSpy:Watch(player: Player, filters: any?)
+function RemoteSpy.Watch(self: RemoteSpy, player: Player, filters: any?)
 	local watcher = self._watchers[player]
 	if watcher then
 		if filters ~= nil then
@@ -335,7 +424,7 @@ end
 
 --- Stops sending calls to a player. If reason is given, such as "Permission", their client is
 --- told, so it can show that calls to the server aren't recorded anymore.
-function RemoteSpy:Unwatch(player: Player, reason: string?)
+function RemoteSpy.Unwatch(self: RemoteSpy, player: Player, reason: string?)
 	if not self._watchers[player] then
 		return
 	end
@@ -348,7 +437,7 @@ function RemoteSpy:Unwatch(player: Player, reason: string?)
 	end
 end
 
-function RemoteSpy:IsWatching(player: Player): boolean
+function RemoteSpy.IsWatching(self: RemoteSpy, player: Player): boolean
 	return self._watchers[player] ~= nil
 end
 
@@ -357,10 +446,10 @@ end
 	the error it raised, which is then raised again for the client. The arguments are written out
 	before handler runs, so changes it makes to them don't show.
 ]]
-function RemoteSpy:WrapInvoke(remoteFunction: RemoteFunction, handler: (Player, ...any) -> ...any)
+function RemoteSpy.WrapInvoke(self: RemoteSpy, remoteFunction: RemoteFunction, handler: (Player, ...any) -> ...any)
 	assert(typeof(remoteFunction) == "Instance" and remoteFunction:IsA("RemoteFunction"), "Expected a RemoteFunction.")
 	assert(type(handler) == "function", "Expected a handler function.")
-	remoteFunction.OnServerInvoke = function(player, ...)
+	remoteFunction.OnServerInvoke = function(player: Player, ...)
 		local pending = self:_begin(remoteFunction, "ToServer", "InvokeServer", player, table.pack(...))
 		local outcome = table.pack(pcall(handler, player, ...))
 		local ok = outcome[1]

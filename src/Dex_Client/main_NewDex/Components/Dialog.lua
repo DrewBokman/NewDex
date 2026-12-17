@@ -1,3 +1,4 @@
+--!strict
 local UserInputService = game:GetService("UserInputService")
 
 local Button = require(script.Parent.Button)
@@ -6,6 +7,7 @@ local Label = require(script.Parent.Label)
 local Menu = require(script.Parent.Menu)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local State = require(script.Parent.Parent.Core.State)
 local TextField = require(script.Parent.TextField)
 local Theme = require(script.Parent.Parent.Theme)
@@ -19,9 +21,27 @@ local WIDTH = 300
 	OnSubmit can return an error to show instead of closing. It can yield: until it returns, the submit
 	button shows "..." and the dialog can't be closed.
 ]]
-return function(parentScope, overlay: ScreenGui, options)
+export type Field = {
+	Key: string, -- Its value's key in what OnSubmit is given
+	Label: string,
+	Placeholder: string?,
+	Default: string?,
+	Choices: { string }?, -- Picked from a menu instead of typed
+}
+export type Options = {
+	Title: string,
+	Message: string?,
+	Code: string?,
+	SubmitText: string?, -- "Save" if left out
+	Fields: { Field }?,
+	-- Given the values by key. Returns an error to show, or nil to close.
+	OnSubmit: ((values: { [string]: string }) -> string?)?,
+	Name: string?,
+}
+
+return function(parentScope: Scope.Scope, overlay: ScreenGui, options: Options)
 	local scope = parentScope:Child()
-	local values, failure = {}, State.value("")
+	local values: { [string]: string }, failure = {}, State.value("")
 	local busy = State.value(false)
 
 	-- What has the focus is covered by the dialog
@@ -77,13 +97,13 @@ return function(parentScope, overlay: ScreenGui, options)
 	end
 
 	local order = 0
-	local function add(component, props)
+	local function add(component: (scope: Scope.Scope, props: New.Props) -> any, props: New.Props): any
 		order += 1
 		props.LayoutOrder = order
 		props.Parent = panel
 		return component(scope, props)
 	end
-	local function wrapped(name, text, color, visible)
+	local function wrapped(name: string, text: string | State.State<string>, color: string, visible: boolean): TextLabel
 		return add(Label, {
 			Name = name,
 			AutomaticSize = Enum.AutomaticSize.Y,
@@ -103,12 +123,13 @@ return function(parentScope, overlay: ScreenGui, options)
 		Text = options.Title,
 		TextSize = Theme.Text.Title,
 	})
-	if options.Message then
-		wrapped("Message", options.Message, "TextMuted", true)
+	local intro = options.Message
+	if intro then
+		wrapped("Message", intro, "TextMuted", true)
 	end
 
 	if options.Code then
-		local area = add(function(_, props)
+		local area = add(function(_, props: New.Props)
 			return New(scope, "ScrollingFrame", props)
 		end, {
 			Name = "CodeArea",
@@ -157,7 +178,8 @@ return function(parentScope, overlay: ScreenGui, options)
 			return
 		end
 		busy:set(true)
-		local ok, message = pcall(options.OnSubmit, values)
+		-- Without OnSubmit, the call fails, and that's shown
+		local ok, message = pcall(options.OnSubmit :: any, values)
 		busy:set(false)
 		if scope:IsDestroyed() then
 			return
@@ -170,13 +192,14 @@ return function(parentScope, overlay: ScreenGui, options)
 		end
 	end
 
-	for index, field in options.Fields or {} do
+	for index, field in (options.Fields or {}) :: { Field } do
 		add(Label, { Name = `{field.Key}Label`, Size = UDim2.new(1, 0, 0, 16), Text = field.Label, TextColor3 = Theme.color("TextMuted") })
 		order += 1
-		if field.Choices then
-			local choice = State.value(field.Default or field.Choices[1])
+		local choices = field.Choices
+		if choices then
+			local choice = State.value(field.Default or choices[1])
 			values[field.Key] = choice:get()
-			local button
+			local button: TextButton
 			button = Button(scope, {
 				Props = {
 					Name = `{field.Key}Choice`,
@@ -186,8 +209,8 @@ return function(parentScope, overlay: ScreenGui, options)
 					Text = choice,
 				},
 				OnActivated = function()
-					local items = {}
-					for _, name in field.Choices do
+					local items: { Menu.Item } = {}
+					for _, name in choices do
 						table.insert(items, {
 							Text = name,
 							OnActivated = function()
@@ -208,7 +231,7 @@ return function(parentScope, overlay: ScreenGui, options)
 		else
 			local text = State.value(field.Default or "")
 			values[field.Key] = text:get()
-			scope:Add(text:onChange(function(value)
+			scope:Add(text:onChange(function(value: string)
 				values[field.Key] = value
 				failure:set("")
 			end))
@@ -216,7 +239,7 @@ return function(parentScope, overlay: ScreenGui, options)
 				Placeholder = field.Placeholder,
 				Text = text,
 				Props = { Name = `{field.Key}Field`, LayoutOrder = order, Parent = panel, Size = UDim2.new(1, 0, 0, Theme.Control) },
-				OnSubmit = function(_, enterPressed)
+				OnSubmit = function(_, enterPressed: boolean)
 					if enterPressed then
 						submit()
 					end
@@ -233,11 +256,11 @@ return function(parentScope, overlay: ScreenGui, options)
 	end
 
 	local failureLabel = wrapped("Error", failure, "Danger", false)
-	scope:Add(failure:observe(function(message)
-		failureLabel.Visible = message ~= ""
+	scope:Add(failure:observe(function(problem: string)
+		failureLabel.Visible = problem ~= ""
 	end))
 
-	local footer = add(function(_, props)
+	local footer = add(function(_, props: New.Props)
 		return New(scope, "Frame", props)
 	end, { Name = "Footer", Size = UDim2.new(1, 0, 0, Theme.Control) })
 	New(scope, "UIListLayout", {
@@ -252,7 +275,7 @@ return function(parentScope, overlay: ScreenGui, options)
 			LayoutOrder = 1,
 			Parent = footer,
 			Text = options.OnSubmit and "Cancel" or "Close",
-			TextColor3 = State.computed(scope, { busy, Theme.Mode }, function(isBusy)
+			TextColor3 = State.computed(scope, { busy, Theme.Mode }, function(isBusy: boolean)
 				return Theme.color(if isBusy then "TextDisabled" else "Text"):get()
 			end),
 		},
@@ -266,7 +289,7 @@ return function(parentScope, overlay: ScreenGui, options)
 				Name = "SubmitButton",
 				LayoutOrder = 2,
 				Parent = footer,
-				Text = State.computed(scope, { busy }, function(isBusy)
+				Text = State.computed(scope, { busy }, function(isBusy: boolean)
 					return if isBusy then "..." else submitText
 				end),
 			},

@@ -1,3 +1,4 @@
+--!strict
 -- Wraps NewDex_Event. RemoteInstances are sent as ids.
 -- Portable Dex has no server: Server.Local then holds actions that run on this client instead.
 
@@ -25,7 +26,7 @@ function Server.isPortable(): boolean
 	return Server.Local ~= nil
 end
 
-local function decode(value)
+local function decode(value: any): any
 	if type(value) ~= "table" then
 		return value
 	elseif value.DexChain then

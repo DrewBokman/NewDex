@@ -1,12 +1,23 @@
+--!strict
+-- What each type of property value is made of, and how it's read from and written as text
+
 local PropertyTypes = {}
 
-local NUMBERS = { int = true, int64 = true, float = true, double = true }
+-- A property's type, as the API describes it. Asset is set for string properties that hold an asset.
+export type ValueType = { Name: string, Category: string?, Asset: boolean? }
+-- A part of a value, such as a Vector3's X: its name in the value, and its type's name
+export type Component = { Name: string, Type: string }
+
+-- Gets a component of the value being made, by its name
+type Get = (name: string) -> any
+
+local NUMBERS: { [string]: boolean } = { int = true, int64 = true, float = true, double = true }
 local FACES = { "Back", "Bottom", "Front", "Left", "Right", "Top" }
 local AXES = { "X", "Y", "Z" }
 local PHYSICAL = { "Density", "Friction", "Elasticity", "FrictionWeight", "ElasticityWeight", "AcousticAbsorption" }
 
-local function components(typeName: string, names: { string })
-	local result = {}
+local function components(typeName: string, names: { string }): { Component }
+	local result: { Component } = {}
 	for index, name in names do
 		result[index] = { Name = name, Type = typeName }
 	end
@@ -14,7 +25,7 @@ local function components(typeName: string, names: { string })
 end
 
 -- In display order
-local COMPONENTS = {
+local COMPONENTS: { [string]: { Component } } = {
 	Vector2 = components("float", { "X", "Y" }),
 	Vector3 = components("float", AXES),
 	UDim = { { Name = "Scale", Type = "float" }, { Name = "Offset", Type = "int" } },
@@ -28,7 +39,7 @@ local COMPONENTS = {
 	Axes = components("bool", AXES),
 }
 
-local COMPOSE = {
+local COMPOSE: { [string]: (get: Get) -> any } = {
 	Vector2 = function(get)
 		return Vector2.new(get("X"), get("Y"))
 	end,
@@ -49,7 +60,7 @@ local COMPOSE = {
 	end,
 	PhysicalProperties = function(get)
 		-- selene: allow(incorrect_standard_library_use)
-		return PhysicalProperties.new(
+		return (PhysicalProperties.new :: any)(
 			get("Density"),
 			get("Friction"),
 			get("Elasticity"),
@@ -101,7 +112,7 @@ PropertyTypes.ATTRIBUTE_TYPES = {
 	"Rect",
 }
 
-local ATTRIBUTE_DEFAULTS = {
+local ATTRIBUTE_DEFAULTS: { [string]: any } = {
 	string = "",
 	boolean = false,
 	number = 0,
@@ -118,27 +129,27 @@ local ATTRIBUTE_DEFAULTS = {
 	Rect = Rect.new(0, 0, 0, 0),
 }
 
-function PropertyTypes.attributeDefault(typeName: string)
+function PropertyTypes.attributeDefault(typeName: string): any
 	return ATTRIBUTE_DEFAULTS[typeName]
 end
 
-function PropertyTypes.fromValue(value)
+function PropertyTypes.fromValue(value: any): ValueType
 	local typeName = typeof(value)
 	if typeName == "EnumItem" then
 		return { Name = tostring(value.EnumType), Category = "Enum" }
 	elseif typeName == "Instance" then
 		return { Name = "Instance", Category = "Class" }
 	end
-	local names = { number = "double", boolean = "bool" }
+	local names: { [string]: string } = { number = "double", boolean = "bool" }
 	return { Name = names[typeName] or typeName, Category = COMPONENTS[typeName] and "DataType" or "Primitive" }
 end
 
-function PropertyTypes.components(typeName: string)
+function PropertyTypes.components(typeName: string): { Component }?
 	return COMPONENTS[typeName]
 end
 
 --- Follows a path like { "Position", "X" }
-function PropertyTypes.getPath(value, path: { string })
+function PropertyTypes.getPath(value: any, path: { string }): any
 	for _, name in path do
 		if value == nil then
 			return nil
@@ -149,19 +160,19 @@ function PropertyTypes.getPath(value, path: { string })
 end
 
 --- Returns a copy with the part at path replaced
-function PropertyTypes.withPath(typeName: string, value, path: { string }, replacement, depth: number?)
+function PropertyTypes.withPath(typeName: string, value: any, path: { string }, replacement: any, depth: number?): any
 	local level = depth or 1
 	local name = path[level]
 	if not name then
 		return replacement
 	end
-	local changed
+	local changed: any = nil
 	for _, component in COMPONENTS[typeName] do
 		if component.Name == name then
 			changed = PropertyTypes.withPath(component.Type, value[name], path, replacement, level + 1)
 		end
 	end
-	return COMPOSE[typeName](function(other)
+	return COMPOSE[typeName](function(other: string): any
 		if other == name then
 			return changed
 		end
@@ -169,16 +180,16 @@ function PropertyTypes.withPath(typeName: string, value, path: { string }, repla
 	end)
 end
 
-function PropertyTypes.isTextEditable(valueType): boolean
+function PropertyTypes.isTextEditable(valueType: ValueType): boolean
 	local name = valueType.Name
 	if valueType.Category == "Enum" or valueType.Category == "Class" then
 		return false
 	end
-	return NUMBERS[name] or name == "string" or name == "Content" or PropertyTypes.PARSE[name] ~= nil
+	return NUMBERS[name] == true or name == "string" or name == "Content" or PropertyTypes.PARSE[name] ~= nil
 end
 
 --- The item of an enum whose name is the text, ignoring case and spaces, or nil
-local function enumItem(enum, text: string)
+local function enumItem(enum: Enum, text: string): EnumItem?
 	local wanted = string.lower((string.gsub(text, "%s", "")))
 	for _, item in enum:GetEnumItems() do
 		if string.lower(item.Name) == wanted then
@@ -189,7 +200,7 @@ local function enumItem(enum, text: string)
 end
 
 local function numbers(text: string, count: number): { number }?
-	local result = {}
+	local result: { number } = {}
 	for part in string.gmatch(text, "[^,%s{}%[%]]+") do
 		local number = tonumber(part)
 		if not number then
@@ -200,28 +211,30 @@ local function numbers(text: string, count: number): { number }?
 	return if #result == count then result else nil
 end
 
-local function fromNumbers(count: number, create)
-	return function(text: string)
+local function fromNumbers(count: number, create: (...number) -> any): (text: string) -> any
+	return function(text: string): any
 		local values = numbers(text, count)
 		return values and create(table.unpack(values))
 	end
 end
 
-PropertyTypes.PARSE = {
-	Vector2 = fromNumbers(2, Vector2.new),
-	Vector3 = fromNumbers(3, Vector3.new),
-	UDim = fromNumbers(2, UDim.new),
-	UDim2 = fromNumbers(4, UDim2.new),
+-- Reads a value from text. Returns nil if the text isn't valid.
+PropertyTypes.PARSE = {} :: { [string]: (text: string) -> any }
+local PARSE: { [string]: (text: string) -> any } = {
+	Vector2 = fromNumbers(2, Vector2.new :: any),
+	Vector3 = fromNumbers(3, Vector3.new :: any),
+	UDim = fromNumbers(2, UDim.new :: any),
+	UDim2 = fromNumbers(4, UDim2.new :: any),
 	CFrame = function(text: string)
 		local position = numbers(text, 3)
 		if position then
-			return CFrame.new(table.unpack(position))
+			return (CFrame.new :: any)(table.unpack(position))
 		end
 		local values = numbers(text, 12)
-		return values and CFrame.new(table.unpack(values))
+		return values and (CFrame.new :: any)(table.unpack(values))
 	end,
-	Rect = fromNumbers(4, Rect.new),
-	Ray = fromNumbers(6, function(x, y, z, dx, dy, dz)
+	Rect = fromNumbers(4, Rect.new :: any),
+	Ray = fromNumbers(6, function(x: number, y: number, z: number, dx: number, dy: number, dz: number)
 		return Ray.new(Vector3.new(x, y, z), Vector3.new(dx, dy, dz))
 	end),
 	NumberRange = function(text: string)
@@ -229,9 +242,9 @@ PropertyTypes.PARSE = {
 		if not values or (values[2] and values[2] < values[1]) then
 			return nil
 		end
-		return NumberRange.new(table.unpack(values))
+		return (NumberRange.new :: any)(table.unpack(values))
 	end,
-	Color3 = fromNumbers(3, Color3.fromRGB),
+	Color3 = fromNumbers(3, Color3.fromRGB :: any),
 	-- The text format shows: a family, then optionally a weight and a style. The family can be a font's
 	-- name, an Enum.Font name or the URI of a family file. A weight or style left out stays as the family's.
 	Font = function(text: string)
@@ -240,14 +253,14 @@ PropertyTypes.PARSE = {
 		if family == "" or #parts > 3 then
 			return nil
 		end
-		local base
+		local base: Font
 		if string.find(family, "://", 1, true) then
 			base = Font.new(family)
 		else
 			local legacy = enumItem(Enum.Font, family)
-			local ok, font = false, nil
+			local ok, font: any = false, nil
 			if legacy then
-				ok, font = pcall(Font.fromEnum, legacy)
+				ok, font = pcall(Font.fromEnum, legacy :: any)
 			end
 			base = if ok then font else Font.fromName((string.gsub(family, "%s", "")))
 		end
@@ -256,13 +269,16 @@ PropertyTypes.PARSE = {
 		if not weight or not style then
 			return nil
 		end
-		return Font.new(base.Family, weight, style)
+		return Font.new(base.Family, weight :: any, style :: any)
 	end,
 }
+for name, parse in PARSE do
+	PropertyTypes.PARSE[name] = parse
+end
 
 --- Returns nil if the text isn't valid. A number alone is an asset id in asset properties (valueType.Asset)
 --- and in Content.
-function PropertyTypes.parse(valueType, text: string)
+function PropertyTypes.parse(valueType: ValueType, text: string): any
 	local name = valueType.Name
 	if name == "string" then
 		return if valueType.Asset and string.match(text, "^%d+$") then `rbxassetid://{text}` else text
@@ -316,7 +332,7 @@ end
 
 --- Rounds numbers to the given decimals. Without decimals, numbers are shown in full, so the text can be
 --- edited without changing the parts that are left alone.
-function PropertyTypes.format(valueType, value, decimals: number?): string
+function PropertyTypes.format(valueType: ValueType, value: any, decimals: number?): string
 	local name = valueType.Name
 	local function number(input: number): string
 		if not decimals then
@@ -328,8 +344,8 @@ function PropertyTypes.format(valueType, value, decimals: number?): string
 		end
 		return if text == "-0" then "0" else text
 	end
-	local function join(...): string
-		local parts = {}
+	local function join(...: number): string
+		local parts: { string } = {}
 		for index, part in { ... } do
 			parts[index] = number(part)
 		end
@@ -391,7 +407,7 @@ function PropertyTypes.format(valueType, value, decimals: number?): string
 end
 
 -- What to type for each type that text is parsed into
-local HINTS = {
+local HINTS: { [string]: string } = {
 	Vector2 = "Enter 2 numbers, like 0, 0",
 	Vector3 = "Enter 3 numbers, like 0, 5, 0",
 	UDim = "Enter a scale and an offset, like 0.5, 0",
@@ -410,7 +426,7 @@ function PropertyTypes.withArticle(name: string): string
 end
 
 --- Says what text a type takes, for when what was typed can't be read
-function PropertyTypes.hint(valueType): string
+function PropertyTypes.hint(valueType: ValueType): string
 	if NUMBERS[valueType.Name] then
 		return "Enter a number"
 	end

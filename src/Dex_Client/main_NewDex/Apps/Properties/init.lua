@@ -1,8 +1,11 @@
 local Dialog = require(script.Parent.Parent.Components.Dialog)
 local Label = require(script.Parent.Parent.Components.Label)
 local Menu = require(script.Parent.Parent.Components.Menu)
+local PropertiesStore = require(script.Parent.Parent.Stores.Properties)
 local PropertyTypes = require(script.Parent.Parent.Stores.PropertyTypes)
 local Row = require(script.Row)
+local Selection = require(script.Parent.Parent.Stores.Selection)
+local SettingsStore = require(script.Parent.Parent.Stores.Settings)
 local SoundPreview = require(script.SoundPreview)
 local State = require(script.Parent.Parent.Core.State)
 local TextField = require(script.Parent.Parent.Components.TextField)
@@ -42,8 +45,19 @@ local function isVisible(object: Instance): boolean
 	return false
 end
 
---- context: Properties, Selection, Settings, Overlay and OpenEditor(type, value, onApply)
-return function(scope, content: Frame, context)
+--[[
+	What the app is given: a view's stores, Dex's settings, the ScreenGui for menus and dialogs, and a way to
+	open the editor of a value's type, which calls onApply with the new value
+]]
+export type Context = {
+	Properties: PropertiesStore.Properties,
+	Selection: Selection.Selection,
+	Settings: SettingsStore.Settings,
+	Overlay: ScreenGui,
+	OpenEditor: (typeName: string, value: any, onApply: (value: any) -> ()) -> (),
+}
+
+return function(scope, content: Frame, context: Context)
 	local properties, selection, overlay = context.Properties, context.Selection, context.Overlay
 	local notice = State.value("") -- A short message shown below the list
 	local notices = 0

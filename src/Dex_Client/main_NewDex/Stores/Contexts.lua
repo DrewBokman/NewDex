@@ -1,6 +1,37 @@
+--!strict
 -- The client and server views. Each has its own tree, selection, properties and actions.
 
+local InstanceTree = require(script.Parent.InstanceTree)
+local Properties = require(script.Parent.Properties)
+local Scope = require(script.Parent.Parent.Core.Scope)
+local Selection = require(script.Parent.Selection)
+local ServerAccess = require(script.Parent.ServerAccess)
+local ServerTree = require(script.Parent.ServerTree)
 local State = require(script.Parent.Parent.Core.State)
+
+--[[
+	A view's stores. Tree is an InstanceTree in the client view and a ServerTree in the server view.
+	Actions is the view's Actions.Instances, which stores can't name.
+]]
+export type Context<Tree> = {
+	Tree: Tree,
+	Selection: Selection.Selection,
+	Properties: Properties.Properties,
+	Actions: any,
+}
+export type ClientContext = Context<InstanceTree.InstanceTree>
+export type ServerContext = Context<ServerTree.ServerTree>
+
+-- How the console links a printed instance: the instance on the client, or a token for one on the server
+export type Link = { Instance: Instance?, Token: number? }
+
+export type Options = {
+	Client: ClientContext,
+	Server: ServerContext,
+	Access: ServerAccess.ServerAccess, -- The server view's
+	IsShown: () -> boolean,
+	PropertiesShown: (() -> boolean)?,
+}
 
 local POLL_INTERVAL = 0.5
 -- While the server view isn't polled, a request this often keeps the server from dropping our session
@@ -11,13 +42,28 @@ local KEEP_ALIVE_LIMIT = 600
 local Contexts = {}
 Contexts.__index = Contexts
 
+type Data = {
+	--- The view that's shown: "Client" or "Server"
+	Current: State.State<string>,
+	Client: ClientContext,
+	Server: ServerContext,
+	_access: ServerAccess.ServerAccess,
+	_isShown: () -> boolean,
+	_propertiesShown: (() -> boolean)?,
+	_started: boolean, -- Whether the server view has started
+	_switch: number, -- Goes up with every switch, so an older one stops
+	_hiddenSince: number?, -- When the server view stopped being polled
+	_lastRequest: number,
+}
+export type Contexts = typeof(setmetatable({} :: Data, Contexts))
+
 --[[
 	options: Client, Server, Access, IsShown() and PropertiesShown(). IsShown says whether a window that shows
 	the trees is open; PropertiesShown, which is optional, whether Properties is open, as only it needs the
 	server's property values polled.
 ]]
-function Contexts.new(scope, options)
-	local self = setmetatable({
+function Contexts.new(scope: Scope.Scope, options: Options): Contexts
+	local self: Contexts = setmetatable({
 		Current = State.value("Client"),
 		Client = options.Client,
 		Server = options.Server,
@@ -26,14 +72,14 @@ function Contexts.new(scope, options)
 		_propertiesShown = options.PropertiesShown,
 		_started = false,
 		_switch = 0,
-		_hiddenSince = nil, -- When the server view stopped being polled
+		_hiddenSince = nil,
 		_lastRequest = -math.huge,
-	}, Contexts)
+	} :: Data, Contexts)
 
 	scope:Add(self.Server.Tree.Restarted:Connect(function()
 		self.Server.Selection:Set({})
 	end))
-	scope:Add(options.Access.Missing:Connect(function(instance)
+	scope:Add(options.Access.Missing:Connect(function(instance: any)
 		self.Server.Selection:Remove(instance)
 	end))
 	-- Can't cancel a thread that's waiting on the server, so check the scope instead
@@ -54,7 +100,7 @@ end
 
 --- One step of the update loop: polls the server view while it's shown, otherwise keeps its session alive
 --- for a while, and tells the client tree whether it's shown. Yields while it waits for the server.
-function Contexts:_tick(now: number)
+function Contexts._tick(self: Contexts, now: number)
 	local shown = self._isShown()
 	local current = self.Current:get()
 	self.Client.Tree:SetShown(shown and current == "Client")
@@ -67,7 +113,8 @@ function Contexts:_tick(now: number)
 		self._lastRequest = now
 		local ok, problem = pcall(function()
 			tree:Poll()
-			if not self._propertiesShown or self._propertiesShown() then
+			local propertiesShown = self._propertiesShown
+			if not propertiesShown or propertiesShown() then
 				self._access:Poll()
 			end
 			tree:CheckRows() -- Properties may have brought new names or states
@@ -77,23 +124,25 @@ function Contexts:_tick(now: number)
 		end
 		return
 	end
-	self._hiddenSince = self._hiddenSince or now
-	if now - self._hiddenSince < KEEP_ALIVE_LIMIT and now - self._lastRequest >= KEEP_ALIVE_INTERVAL then
+	local hiddenSince = self._hiddenSince or now
+	self._hiddenSince = hiddenSince
+	if now - hiddenSince < KEEP_ALIVE_LIMIT and now - self._lastRequest >= KEEP_ALIVE_INTERVAL then
 		self._lastRequest = now
 		pcall(tree.KeepAlive, tree)
 	end
 end
 
-function Contexts:Get()
+--- The context of the view that's shown
+function Contexts.Get(self: Contexts): Context<any>
 	return (self :: any)[self.Current:get()]
 end
 
 --- instance is always a client instance. While a property is picking an instance, the click picks it instead,
 --- if it's of the right class, or is rejected with pick.OnRejected, and the selection stays.
-function Contexts:Select(instance: Instance)
+function Contexts.Select(self: Contexts, instance: Instance)
 	task.spawn(function()
 		local context = self:Get()
-		local item = if context == self.Server then self.Server.Tree:Locate(instance) else instance
+		local item: any = if context == self.Server then self.Server.Tree:Locate(instance) else instance
 		if not item then
 			return
 		end
@@ -117,9 +166,9 @@ end
 	the console: an Instance on the client, or a Token for one on the server. Yields.
 	Returns whether it was found.
 ]]
-function Contexts:ShowPrinted(link): boolean
-	if link.Instance then
-		local instance = link.Instance
+function Contexts.ShowPrinted(self: Contexts, link: Link): boolean
+	local instance, token = link.Instance, link.Token
+	if instance then
 		if not instance:IsDescendantOf(game) then
 			return false
 		end
@@ -127,14 +176,14 @@ function Contexts:ShowPrinted(link): boolean
 		self.Client.Selection:Set({ instance })
 		self.Client.Tree:ClearSearchAndReveal(instance)
 		return true
-	elseif link.Token then
+	elseif token then
 		self:Switch("Server")
 		-- The server view starts first, which would clear the selection
 		local waited = 0
 		while not self._started and waited < 10 do
 			waited += task.wait(0.1)
 		end
-		local item = self.Server.Tree:LocatePrinted(link.Token)
+		local item = self.Server.Tree:LocatePrinted(token)
 		if not item then
 			return false
 		end
@@ -146,7 +195,7 @@ function Contexts:ShowPrinted(link): boolean
 end
 
 --- Keeps whatever exists in both selected
-function Contexts:Switch(name: string)
+function Contexts.Switch(self: Contexts, name: string)
 	if self.Current:get() == name then
 		return
 	end
@@ -157,7 +206,7 @@ function Contexts:Switch(name: string)
 	self.Current:set(name)
 
 	if name == "Client" then
-		local instances = {}
+		local instances: { Instance } = {}
 		for _, remote in selected do
 			local instance = remote.Instance
 			if instance and instance:IsDescendantOf(game) then
@@ -179,7 +228,7 @@ function Contexts:Switch(name: string)
 		if previous ~= before and #previous > 0 then
 			return
 		end
-		local remotes = {}
+		local remotes: { any } = {}
 		for index = 1, math.min(#selected, 50) do
 			local remote = self.Server.Tree:Locate(selected[index])
 			if remote then

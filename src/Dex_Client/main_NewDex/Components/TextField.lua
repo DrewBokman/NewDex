@@ -1,6 +1,8 @@
+--!strict
 local Corner = require(script.Parent.Corner)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local State = require(script.Parent.Parent.Core.State)
 local Theme = require(script.Parent.Parent.Theme)
 
@@ -9,18 +11,28 @@ local Theme = require(script.Parent.Parent.Theme)
 	Editable is a boolean or a State, true if left out: text that can't be edited is muted.
 	Returns the frame and TextBox.
 ]]
-return function(scope, options)
+export type Options = {
+	Placeholder: string?,
+	Text: State.State<string>?,
+	Clearable: boolean?,
+	Editable: (boolean | State.State<boolean>)?,
+	OnSubmit: ((text: string, enterPressed: boolean) -> ())?,
+	Name: string?,
+	Props: New.Props?,
+}
+
+return function(scope: Scope.Scope, options: Options): (Frame, TextBox)
 	local text = options.Text or State.value("")
 	local focused = State.value(false)
-	local editable = if options.Editable == nil then true else options.Editable
+	local editable: boolean | State.State<boolean> = if options.Editable == nil then true else options.Editable
 	local textColor = if State.is(editable)
-		then State.computed(scope, { editable, Theme.Mode }, function(isEditable)
+		then State.computed(scope, { editable, Theme.Mode }, function(isEditable: boolean)
 			return Theme.color(if isEditable then "Text" else "TextMuted"):get()
 		end)
 		else Theme.color(if editable then "Text" else "TextMuted")
 
 	local container = New(scope, "Frame", { Name = options.Name or "TextField", BackgroundTransparency = 0, BackgroundColor3 = Theme.color("Field") })
-	for property, value in options.Props or {} do
+	for property, value in (options.Props or {}) :: New.Props do
 		(container :: any)[property] = value
 	end
 	Corner(scope, container, "Medium")
@@ -35,7 +47,7 @@ return function(scope, options)
 		Motion.to(stroke, Motion.Normal, { Color = strokeColor() })
 	end))
 
-	local box
+	local box: TextBox
 	box = New(scope, "TextBox", {
 		Name = "Box",
 		Font = Theme.Font,
@@ -53,10 +65,11 @@ return function(scope, options)
 			Focused = function()
 				focused:set(true)
 			end,
-			FocusLost = function(enterPressed)
+			FocusLost = function(enterPressed: boolean)
 				focused:set(false)
-				if options.OnSubmit then
-					options.OnSubmit(box.Text, enterPressed)
+				local onSubmit = options.OnSubmit
+				if onSubmit then
+					onSubmit(box.Text, enterPressed)
 				end
 			end,
 		},
@@ -64,7 +77,7 @@ return function(scope, options)
 	scope:Connect(box:GetPropertyChangedSignal("Text"), function()
 		text:set(box.Text)
 	end)
-	scope:Add(text:onChange(function(value)
+	scope:Add(text:onChange(function(value: string)
 		if box.Text ~= value then
 			box.Text = value
 		end
@@ -79,7 +92,7 @@ return function(scope, options)
 			Text = "×",
 			TextColor3 = Theme.color("TextMuted"),
 			TextSize = Theme.Text.Title,
-			Visible = State.computed(scope, { text }, function(value)
+			Visible = State.computed(scope, { text }, function(value: string)
 				return value ~= ""
 			end),
 			Parent = container,

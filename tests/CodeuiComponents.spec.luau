@@ -168,7 +168,13 @@ local Dex = {
 		Label = token("Label"),
 		Menu = token("Menu"),
 	},
-	Core = { Highlighter = token("Highlighter"), Input = token("Input"), New = token("New"), State = token("State") },
+	Core = {
+		Highlighter = token("Highlighter"),
+		Input = token("Input"),
+		New = token("New"),
+		Scope = token("Scope"),
+		State = token("State"),
+	},
 	Theme = token("Theme"),
 }
 Dex.Components.Parent = Dex
@@ -310,6 +316,7 @@ local Theme = {
 	end,
 }
 modules[Dex.Theme] = Theme
+modules[Dex.Core.Scope] = {} -- Components require it only for its type
 
 local keys = { Ctrl = false, Shift = false }
 local drags = {}

@@ -1,3 +1,4 @@
+--!strict
 --[[
 	Draws the caret and the selection for a TextBox whose own text is hidden.
 
@@ -30,15 +31,38 @@ local CARET_WIDTH = 2
 
 local Caret = {}
 
+-- What this needs from a Core.Scope
+type Owner = {
+	Add: <T>(self: any, object: T) -> T,
+	Connect: (self: any, event: any, handler: (...any) -> ...any) -> any,
+	IsDestroyed: (self: any) -> boolean,
+}
+
+-- A line of a selection, in the frames' space
+export type Rect = { X: number, Y: number, Width: number }
+
+-- See monospaceRects
+export type Metrics = { CharWidth: number, LineHeight: number, Origin: Vector2, Top: number?, Bottom: number? }
+
+-- See the top of this file
+export type Options = {
+	Box: TextBox,
+	Below: GuiObject,
+	Above: GuiObject,
+	CaretAt: (position: number) -> Vector2,
+	Rects: (from: number, to: number) -> { Rect },
+	LineHeight: () -> number,
+}
+
 --[[
 	The selection rectangles for monospaced text, from byte from up to byte to, one per line. metrics:
 	CharWidth, LineHeight, and Origin, where the first character's top-left is. Lines outside Top and
 	Bottom, if given, are left out.
 ]]
-function Caret.monospaceRects(source: string, from: number, to: number, metrics)
+function Caret.monospaceRects(source: string, from: number, to: number, metrics: Metrics): { Rect }
 	local charWidth, lineHeight, origin = metrics.CharWidth, metrics.LineHeight, metrics.Origin
 	local top, bottom = metrics.Top or -math.huge, metrics.Bottom or math.huge
-	local rects = {}
+	local rects: { Rect } = {}
 	local line, lineStart = 1, 1
 	local index = string.find(source, "\n", 1, true)
 	while index and index < from do
@@ -54,7 +78,7 @@ function Caret.monospaceRects(source: string, from: number, to: number, metrics)
 		end
 		local newline = string.find(source, "\n", position, true)
 		local continues = newline ~= nil and newline < to
-		local stop = if continues then newline else to
+		local stop = if continues and newline then newline else to
 		if y + lineHeight >= top then
 			local before = string.sub(source, lineStart, position - 1)
 			local selected = string.sub(source, position, stop - 1)
@@ -65,7 +89,7 @@ function Caret.monospaceRects(source: string, from: number, to: number, metrics)
 				Width = ((utf8.len(selected) or #selected) + (if continues then 1 else 0)) * charWidth,
 			})
 		end
-		if not continues then
+		if not continues or not newline then
 			break
 		end
 		position = newline + 1
@@ -75,7 +99,7 @@ function Caret.monospaceRects(source: string, from: number, to: number, metrics)
 	return rects
 end
 
-function Caret.new(scope, options)
+function Caret.new(scope: Owner, options: Options): { Draw: () -> () }
 	local box = options.Box
 	local caret = New(scope, "Frame", {
 		Name = "Caret",
@@ -85,7 +109,7 @@ function Caret.new(scope, options)
 		ZIndex = 10,
 		Parent = options.Above,
 	})
-	local rects = {}
+	local rects: { Frame } = {}
 	local lastMove = os.clock()
 	local focused = false
 
@@ -98,7 +122,7 @@ function Caret.new(scope, options)
 		local cursor, anchor = box.CursorPosition, box.SelectionStart
 		local height = options.LineHeight()
 
-		local shown = {}
+		local shown: { Rect } = {}
 		if cursor > 0 and anchor > 0 and anchor ~= cursor and not ownText() then
 			shown = options.Rects(math.min(anchor, cursor), math.max(anchor, cursor))
 		end

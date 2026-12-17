@@ -12,7 +12,7 @@ type Observer = {
 }
 
 -- What computed needs from a Core.Scope
-type Owner = { Add: (self: any, object: any) -> any }
+type Owner = { Add: <T>(self: any, object: T) -> T }
 
 type Data<T> = {
 	_value: T,
@@ -22,7 +22,16 @@ type Data<T> = {
 	_update: (() -> T)?, -- Only computed States have one
 	_dirty: boolean, -- A computed State whose dependencies changed in a batch, not worked out again yet
 }
-export type State<T> = typeof(setmetatable({} :: Data<T>, State))
+type Self<T> = typeof(setmetatable({} :: Data<T>, State))
+
+-- What a State offers. A plain table type, so a State<T> converts to itself wherever it's written.
+export type State<T> = {
+	get: (self: State<T>) -> T,
+	set: (self: State<T>, value: T) -> (),
+	onChange: (self: State<T>, callback: (T) -> ()) -> () -> (),
+	observe: (self: State<T>, callback: (T) -> ()) -> () -> (),
+	_observe: (self: State<T>, callback: (T) -> (), computed: any) -> () -> (),
+}
 
 local made = 0
 local batching = false -- While State.batch's function runs
@@ -196,7 +205,7 @@ function State.is(value: any): boolean
 	return type(value) == "table" and getmetatable(value) == State
 end
 
-function State.get<T>(self: State<T>): T
+function State.get<T>(self: Self<T>): T
 	if self._dirty then
 		refresh(self)
 	end
@@ -204,13 +213,13 @@ function State.get<T>(self: State<T>): T
 end
 
 --- Doesn't do anything if the value is the same. Errors in one observer don't stop the rest.
-function State.set<T>(self: State<T>, value: T)
+function State.set<T>(self: Self<T>, value: T)
 	if write(self, value) and not batching then
 		notify(self)
 	end
 end
 
-function State._observe<T>(self: State<T>, callback: (T) -> (), computed: any): () -> ()
+function State._observe<T>(self: Self<T>, callback: (T) -> (), computed: any): () -> ()
 	local observer: Observer = { Active = true, Callback = callback, Computed = computed }
 	table.insert(self._observers, observer)
 	return function()
@@ -223,12 +232,12 @@ function State._observe<T>(self: State<T>, callback: (T) -> (), computed: any): 
 end
 
 --- Returns a function to stop observing
-function State.onChange<T>(self: State<T>, callback: (T) -> ()): () -> ()
+function State.onChange<T>(self: Self<T>, callback: (T) -> ()): () -> ()
 	return self:_observe(callback, nil)
 end
 
 --- Like onChange, but also runs now
-function State.observe<T>(self: State<T>, callback: (T) -> ()): () -> ()
+function State.observe<T>(self: Self<T>, callback: (T) -> ()): () -> ()
 	local stop = self:onChange(callback)
 	callback(self:get())
 	return stop

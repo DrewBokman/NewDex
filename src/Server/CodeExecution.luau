@@ -1,3 +1,5 @@
+--!strict
+--!nolint DeprecatedApi
 --[[
 	Runs code for players with the CodeExecution feature, and keeps their saved scripts.
 
@@ -14,6 +16,30 @@ local MAX_CHECKED_SOURCE = 30000 -- Compiling longer code lags the server
 local CHECK_INTERVAL = 0.2 -- Seconds between a player's syntax checks
 local CHUNK_NAME = "NewDex"
 
+-- What it reads of Config.CodeExecution (see log)
+export type Options = { ServerCompiler: string?, LogToOutput: boolean?, LogSource: boolean? }
+
+-- What it uses of the bundled Lumen compiler: calling it compiles source to run with env
+export type Lumen = typeof(setmetatable(
+	{} :: {
+		toBytecode: (source: string, chunkName: string?) -> (string?, string?),
+		compile: (source: string, chunkName: string?) -> (any, string?),
+	},
+	{} :: { __call: (any, source: string, env: { [any]: any }, chunkName: string?) -> (((...any) -> ...any)?, string?) }
+))
+
+-- A saved script
+export type Script = { Name: string, Source: string }
+
+--- See install
+export type Context = {
+	Config: { CodeExecution: Options? },
+	Permissions: { Allows: (self: any, player: Player, feature: string) -> boolean },
+	Actions: { [string]: (session: any, args: { any }, player: Player) -> any },
+	Lumen: Lumen,
+	Printed: { install: (env: { [any]: any }) -> () }?,
+}
+
 local CodeExecution = {}
 
 -- Errors look like [string "NewDex"]:5: Expected '=' near 'x', or NewDex:5: ...
@@ -28,18 +54,18 @@ end
 
 --- Whether Roblox's loadstring works here (ServerScriptService.LoadStringEnabled)
 local function nativeAvailable(): boolean
-	local ok, compiled = pcall(loadstring, "return true")
+	local ok, compiled = pcall(loadstring :: any, "return true")
 	return ok and type(compiled) == "function"
 end
 
 --- context: Config (the whole config), Permissions, Actions (to add to), Lumen (the module) and
 --- Printed (Core.Printed, optional).
-function CodeExecution.install(context)
+function CodeExecution.install(context: Context): { UsesNative: boolean, Forget: (player: Player) -> () }
 	local config, permissions, actions = context.Config, context.Permissions, context.Actions
 	-- ServerCompiler, LogToOutput and LogSource (see log)
-	local options = config.CodeExecution or {}
-	local savedScripts = {} -- By player, until they leave
-	local lastChecks = {}
+	local options: Options = config.CodeExecution or {}
+	local savedScripts: { [Player]: { Script } } = {} -- By player, until they leave
+	local lastChecks: { [Player]: number } = {}
 
 	local useNative = false
 	if options.ServerCompiler == "Native" then
@@ -52,15 +78,15 @@ function CodeExecution.install(context)
 	local Printed = context.Printed
 
 	--- The globals code runs with: the usual ones, and owner, the player who ran it
-	local function makeEnv(player: Player)
-		local globals = getfenv(0)
-		local env = { owner = player }
+	local function makeEnv(player: Player): { [any]: any }
+		local globals: any = getfenv(0)
+		local env: { [any]: any } = { owner = player }
 		-- Instances print as their paths, which the console links to
 		if Printed then
 			Printed.install(env)
 		end
-		return setmetatable(env, {
-			__index = function(_, name)
+		return setmetatable(env :: any, {
+			__index = function(_, name: any): any
 				if name ~= "script" then
 					return globals[name]
 				end
@@ -90,7 +116,8 @@ function CodeExecution.install(context)
 		end
 	end
 
-	local function compileForServer(source: string, player: Player)
+	-- Returns the compiled code, or why it didn't compile
+	local function compileForServer(source: string, player: Player): (((...any) -> ...any)?, string?)
 		if useNative then
 			local compiled, problem = loadstring(source, CHUNK_NAME)
 			if compiled then
@@ -102,7 +129,7 @@ function CodeExecution.install(context)
 	end
 
 	--- Returns an array of { Name, Source }
-	local function getScripts(player: Player)
+	local function getScripts(player: Player): { Script }
 		local list = savedScripts[player]
 		if not list then
 			list = {}
@@ -114,14 +141,14 @@ function CodeExecution.install(context)
 	--- Trims the name, errors if it's invalid
 	local function checkName(name: any): string
 		assert(type(name) == "string", "The name must be text.")
-		name = string.match(name, "^%s*(.-)%s*$")
-		assert(name ~= "", "The name can't be empty.")
-		assert(#name <= MAX_SCRIPT_NAME, `The name can't be longer than {MAX_SCRIPT_NAME} characters.`)
-		assert(not string.find(name, "%c"), "The name can't contain control characters.")
-		return name
+		local trimmed = string.match(name, "^%s*(.-)%s*$") or ""
+		assert(trimmed ~= "", "The name can't be empty.")
+		assert(#trimmed <= MAX_SCRIPT_NAME, `The name can't be longer than {MAX_SCRIPT_NAME} characters.`)
+		assert(not string.find(trimmed, "%c"), "The name can't contain control characters.")
+		return trimmed
 	end
 
-	local function findScript(list, name: string): number?
+	local function findScript(list: { Script }, name: string): number?
 		for index, entry in list do
 			if entry.Name == name then
 				return index
@@ -130,7 +157,7 @@ function CodeExecution.install(context)
 		return nil
 	end
 
-	function actions.loadstring(_session, args, player: Player)
+	function actions.loadstring(_session, args: { any }, player: Player)
 		local source = args[1]
 		checkAllowed(player, source)
 		local compiled, problem = compileForServer(source, player)
@@ -142,7 +169,7 @@ function CodeExecution.install(context)
 		-- Lumen's errors already name the line in the code, and a traceback would only list Lumen's own lines
 		local handler = if useNative then debug.traceback else tostring
 		task.spawn(function()
-			local ok, failure = xpcall(compiled, handler)
+			local ok, failure = xpcall(compiled, handler :: any)
 			if not ok then
 				warn(`[NewDex] Code from {player.Name} errored: {failure}`)
 			end
@@ -151,7 +178,7 @@ function CodeExecution.install(context)
 	end
 
 	--- Returns Lumen bytecode for the client to run
-	function actions.loadstringclient(_session, args, player: Player)
+	function actions.loadstringclient(_session, args: { any }, player: Player)
 		local source = args[1]
 		checkAllowed(player, source)
 		local bytecode, problem = Lumen.toBytecode(source, CHUNK_NAME)
@@ -164,7 +191,7 @@ function CodeExecution.install(context)
 	end
 
 	--- Compiles without running. Returns nil if there's no syntax error.
-	function actions.checksyntax(_session, args, player: Player)
+	function actions.checksyntax(_session, args: { any }, player: Player): { [string]: any }?
 		local source = args[1]
 		assert(permissions:Allows(player, "CodeExecution"), "You don't have permission to run code.")
 		assert(type(source) == "string" and #source <= MAX_CHECKED_SOURCE, "Invalid code.")
@@ -175,7 +202,7 @@ function CodeExecution.install(context)
 		end
 		lastChecks[player] = os.clock()
 
-		local compiled, problem
+		local compiled: any, problem: any
 		if useNative then
 			compiled, problem = loadstring(source, CHUNK_NAME)
 		else
@@ -195,7 +222,7 @@ function CodeExecution.install(context)
 
 	--- args: name, source, and isNew, true when the script is saved under a new name, so that a script
 	--- that already has the name isn't replaced. Without it, a script with the name is replaced.
-	function actions.savescript(_session, args, player: Player)
+	function actions.savescript(_session, args: { any }, player: Player)
 		assert(permissions:Allows(player, "CodeExecution"), "You don't have permission to run code.")
 		local name, source = checkName(args[1]), args[2]
 		assert(type(source) == "string", "The script must be text.")
@@ -217,7 +244,7 @@ function CodeExecution.install(context)
 		return true
 	end
 
-	function actions.renamescript(_session, args, player: Player)
+	function actions.renamescript(_session, args: { any }, player: Player)
 		assert(permissions:Allows(player, "CodeExecution"), "You don't have permission to run code.")
 		local name, newName = checkName(args[1]), checkName(args[2])
 		local list = getScripts(player)
@@ -227,7 +254,7 @@ function CodeExecution.install(context)
 		return true
 	end
 
-	function actions.deletescript(_session, args, player: Player)
+	function actions.deletescript(_session, args: { any }, player: Player)
 		assert(permissions:Allows(player, "CodeExecution"), "You don't have permission to run code.")
 		local list = getScripts(player)
 		local index = findScript(list, checkName(args[1]))

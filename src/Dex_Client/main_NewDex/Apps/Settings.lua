@@ -8,6 +8,7 @@ local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
 local PropertyTypes = require(script.Parent.Parent.Stores.PropertyTypes)
 local SegmentedControl = require(script.Parent.Parent.Components.SegmentedControl)
+local SettingsStore = require(script.Parent.Parent.Stores.Settings)
 local Sounds = require(script.Parent.Parent.Theme.Sounds)
 local State = require(script.Parent.Parent.Core.State)
 local TextField = require(script.Parent.Parent.Components.TextField)
@@ -65,7 +66,15 @@ local TIP_GAP = 4 -- Between a setting and its explanation
 	context: Settings, Opened (State) and OnChanged(category, name)
 	Resting the pointer on a setting shows what it does, below it, or above it near the bottom.
 ]]
-return function(scope, content: Frame, context)
+export type Context = {
+	Settings: SettingsStore.Settings,
+	--- Goes up whenever the window opens or closes
+	Opened: State.State<number>,
+	--- Called after a setting changed, with its category, like "Explorer", and its name
+	OnChanged: (category: string, name: string) -> (),
+}
+
+return function(scope, content: Frame, context: Context)
 	local list = New(scope, "ScrollingFrame", {
 		Name = "Settings",
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,

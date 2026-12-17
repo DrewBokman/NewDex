@@ -17,7 +17,15 @@ end
 	its header, and only the newest starts open.
 	context: Releases (see Data/Changelog, made from docs/Changelog.md)
 ]]
-return function(scope, content: Frame, context)
+export type Block = { Title: string?, Text: string, Bullet: boolean? }
+export type Release = {
+	Version: string,
+	Date: string?,
+	Sections: { { Title: string?, Blocks: { Block } } },
+}
+export type Context = { Releases: { Release }? }
+
+return function(scope, content: Frame, context: Context)
 	local list = New(scope, "ScrollingFrame", {
 		Name = "Changelog",
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,

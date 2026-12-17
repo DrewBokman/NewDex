@@ -1,3 +1,4 @@
+--!strict
 -- Items are { Text, Icon?, Class?, Shortcut?, Disabled?, OnActivated? } or { Divider = true, Text? }
 
 local UserInputService = game:GetService("UserInputService")
@@ -9,6 +10,7 @@ local Interaction = require(script.Parent.Interaction)
 local Label = require(script.Parent.Label)
 local Motion = require(script.Parent.Parent.Theme.Motion)
 local New = require(script.Parent.Parent.Core.New)
+local Scope = require(script.Parent.Parent.Core.Scope)
 local State = require(script.Parent.Parent.Core.State)
 local TextField = require(script.Parent.TextField)
 local Theme = require(script.Parent.Parent.Theme)
@@ -18,16 +20,48 @@ local ROW_HEIGHT = 26
 local PADDING = 4
 local SEARCH_HEIGHT = 32
 
+--[[
+	An item, or a divider with an optional heading. Icon is a name in the misc sheet, and Class shows a class's
+	icon. Indent is set by open, so items line up when some have icons.
+]]
+export type Item = {
+	Text: string?,
+	Icon: string?,
+	Class: string?,
+	Shortcut: string?,
+	Disabled: boolean?,
+	OnActivated: (() -> ())?,
+	Divider: boolean?,
+	Indent: boolean?,
+}
+
+-- See open
+export type Options = {
+	Items: { Item },
+	Position: Vector2,
+	Width: number?,
+	MaxHeight: number?,
+	Searchable: boolean?,
+	FlipHeight: number?,
+	Name: string?,
+}
+
 local Menu = {}
-local current
+local current: Scope.Scope? = nil
 
 --- True for an item that can be activated: not a divider, and not disabled
-local function isActivatable(item): boolean
+local function isActivatable(item: Item): boolean
 	return not item.Divider and not item.Disabled
 end
 
 --- Makes a VirtualList row. highlighted is the item Enter activates in a searchable menu, which is painted.
-local function createRow(rowScope, item, container, close, highlighted)
+local function createRow(
+	rowScope: Scope.Scope,
+	item: State.State<Item?>,
+	container: Frame,
+	close: () -> (),
+	highlighted: State.State<Item?>
+)
 	local highlight = New(rowScope, "Frame", {
 		Name = "Highlight",
 		BackgroundColor3 = Theme.color("Selected"),
@@ -76,7 +110,7 @@ local function createRow(rowScope, item, container, close, highlighted)
 		highlight.Visible = data ~= nil and data == highlighted:get()
 	end
 	rowScope:Add(highlighted:onChange(paint))
-	rowScope:Add(item:observe(function(data)
+	rowScope:Add(item:observe(function(data: Item?)
 		paint()
 		if not data then
 			return
@@ -90,17 +124,17 @@ local function createRow(rowScope, item, container, close, highlighted)
 			return
 		end
 
-		local hasIcon = data.Icon or data.Class
-		icon.Visible = hasIcon ~= nil
+		local class, iconName = data.Class, data.Icon
+		icon.Visible = (iconName or class) ~= nil
 		icon.ImageTransparency = data.Disabled and 0.6 or 0
-		if data.Class then
-			Icon.setClass(icon, data.Class)
-		elseif data.Icon then
-			Icon.setMisc(icon, data.Icon)
+		if class then
+			Icon.setClass(icon, class)
+		elseif iconName then
+			Icon.setMisc(icon, iconName)
 		end
 		text.Position = UDim2.fromOffset(data.Indent and 30 or 8, 0)
 		text.Size = UDim2.new(1, data.Indent and -38 or -16, 1, 0)
-		text.Text = data.Text
+		text.Text = data.Text or ""
 		text.TextColor3 = Theme.color(data.Disabled and "TextDisabled" or "Text"):get()
 		shortcut.Text = data.Shortcut or ""
 	end))
@@ -108,8 +142,9 @@ local function createRow(rowScope, item, container, close, highlighted)
 		local data = item:get()
 		if data and not data.Disabled then
 			close()
-			if data.OnActivated then
-				data.OnActivated()
+			local onActivated = data.OnActivated
+			if onActivated then
+				onActivated()
 			end
 		end
 	end)
@@ -120,18 +155,18 @@ end
 	start with it, then the rest, each in their original order. Dividers are left out, unless the query is
 	empty: then it returns items itself.
 ]]
-function Menu.search(items, query: string)
+function Menu.search(items: { Item }, query: string): { Item }
 	local needle = string.lower(query)
 	if needle == "" then
 		return items
 	end
-	local exact, starts, contains = {}, {}, {}
-	local seen = {} -- An item listed twice, as in a group and again at the top, is found once
+	local exact: { Item }, starts: { Item }, contains: { Item } = {}, {}, {}
+	local seen: { [string]: boolean } = {} -- An item listed twice, as in a group and again at the top, is found once
 	for _, item in items do
 		local key = `{item.Text}\0{item.Class or ""}`
 		if not item.Divider and not seen[key] then
 			seen[key] = true
-			local text = string.lower(item.Text)
+			local text = string.lower(item.Text or "")
 			local at = string.find(text, needle, 1, true)
 			if text == needle then
 				table.insert(exact, item)
@@ -148,8 +183,8 @@ function Menu.search(items, query: string)
 end
 
 function Menu.close()
-	if current then
-		local scope = current
+	local scope = current
+	if scope then
 		current = nil
 		scope:Destroy()
 	end
@@ -162,7 +197,7 @@ end
 	Enter activates the highlighted item. Without one, nothing is highlighted, so the return key of a touch
 	keyboard only puts that keyboard away.
 ]]
-function Menu.open(parentScope, overlay: ScreenGui, options)
+function Menu.open(parentScope: Scope.Scope, overlay: ScreenGui, options: Options)
 	Menu.close()
 	local scope = parentScope:Child()
 	current = scope
@@ -176,7 +211,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 	end
 
 	local visible = State.value(options.Items)
-	local highlighted = State.value(nil)
+	local highlighted = State.value(nil :: Item?)
 	local header = options.Searchable and SEARCH_HEIGHT or 0
 	local screen = overlay.AbsoluteSize
 	local width = options.Width or 220
@@ -233,9 +268,9 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 
 	if options.Searchable then
 		--- Highlights an item, or nothing, and scrolls to it
-		local function highlight(data)
+		local function highlight(data: Item?)
 			highlighted:set(data)
-			local index = data and table.find(visible:get(), data)
+			local index = if data then table.find(visible:get(), data) else nil
 			if index then
 				list:ScrollTo(index)
 			end
@@ -243,7 +278,8 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 		--- Moves the highlight by step, to the next item that can be activated
 		local function move(step: number)
 			local items = visible:get()
-			local index = table.find(items, highlighted:get()) or (if step > 0 then 0 else #items + 1)
+			local marked = highlighted:get()
+			local index = (marked and table.find(items, marked)) or (if step > 0 then 0 else #items + 1)
 			repeat
 				index += step
 			until index < 1 or index > #items or isActivatable(items[index])
@@ -262,17 +298,18 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 				Size = UDim2.new(1, -PADDING * 2 - 4, 0, Theme.Control),
 				Parent = panel,
 			},
-			OnSubmit = function(_, enterPressed)
+			OnSubmit = function(_, enterPressed: boolean)
 				local data = highlighted:get()
 				if enterPressed and data and isActivatable(data) then
 					Menu.close()
-					if data.OnActivated then
-						data.OnActivated()
+					local onActivated = data.OnActivated
+					if onActivated then
+						onActivated()
 					end
 				end
 			end,
 		})
-		scope:Add(query:onChange(function(text)
+		scope:Add(query:onChange(function(text: string)
 			visible:set(Menu.search(options.Items, text))
 			highlight(nil)
 			-- On a phone, the return key is how the touch keyboard is put away, so it mustn't pick an item
@@ -280,7 +317,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 				move(1)
 			end
 		end))
-		scope:Connect(UserInputService.InputBegan, function(input)
+		scope:Connect(UserInputService.InputBegan, function(input: InputObject)
 			if box:IsFocused() then
 				if input.KeyCode == Enum.KeyCode.Down then
 					move(1)
@@ -296,7 +333,7 @@ function Menu.open(parentScope, overlay: ScreenGui, options)
 			Text = "No matches found",
 			TextColor3 = Theme.color("TextMuted"),
 			TextXAlignment = Enum.TextXAlignment.Center,
-			Visible = State.computed(scope, { visible }, function(items)
+			Visible = State.computed(scope, { visible }, function(items: { Item })
 				return #items == 0
 			end),
 			Parent = panel,

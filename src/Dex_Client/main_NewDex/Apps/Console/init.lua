@@ -5,6 +5,7 @@ local IconButton = require(script.Parent.Parent.Components.IconButton)
 local Input = require(script.Parent.Parent.Core.Input)
 local Label = require(script.Parent.Parent.Components.Label)
 local LineSelection = require(script.LineSelection)
+local Logs = require(script.Parent.Parent.Stores.Logs)
 local New = require(script.Parent.Parent.Core.New)
 local Row = require(script.Row)
 local SegmentedControl = require(script.Parent.Parent.Components.SegmentedControl)
@@ -31,8 +32,19 @@ local function timeWidth(size: number): number
 	return math.ceil(bounds.X) + 8
 end
 
+--[[
+	What the app is given: the logs it shows, whether its window is open, which views it has ("Client",
+	"Server" or both, the default), and what to do when a printed instance is clicked
+]]
+export type Context = {
+	Logs: Logs.Logs,
+	Open: State.State<boolean>,
+	Views: { string }?,
+	OnLink: (link: Logs.Link) -> (),
+}
+
 --- Returns what extensions can use
-return function(scope, content: Frame, context)
+return function(scope, content: Frame, context: Context)
 	local logs = context.Logs
 	local views = context.Views or { "Client", "Server" }
 	local view, query, footer = State.value(views[1]), State.value(""), State.value(FOOTER)
