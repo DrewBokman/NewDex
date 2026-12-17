@@ -3,7 +3,9 @@
 Each release's files are on [GitHub](https://github.com/DrewBokman/NewDex/releases). NewDex
 reports its version as `NewDex.Version`.
 
-## Unreleased
+## 1.1.1
+
+*December 16, 2026* · [Release](https://github.com/DrewBokman/NewDex/releases/tag/v1.1.1)
 
 ### Added
 
