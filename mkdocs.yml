@@ -59,6 +59,7 @@ nav:
   - Reference:
       - Server API: Api.md
       - How it works: Architecture.md
+      - Working on the interface: UI.md
       - Changelog: Changelog.md
   - Improvements over the old Dex: Improvements.md
 

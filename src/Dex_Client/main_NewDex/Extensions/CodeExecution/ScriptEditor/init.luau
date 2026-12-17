@@ -113,8 +113,10 @@ return function(scope, content: Frame, context)
 	end
 
 	local function open(name, source)
-		current:set({ Name = name, Saved = source })
-		code:set(source)
+		State.batch(function()
+			current:set({ Name = name, Saved = source })
+			code:set(source)
+		end)
 	end
 
 	local function report(problem)
@@ -286,8 +288,10 @@ return function(scope, content: Frame, context)
 		local draft = Draft.take(gui)
 		if draft then
 			whenDiscarded(function()
-				current:set({ Name = draft.Name, Saved = draft.Saved })
-				code:set(draft.Code)
+				State.batch(function()
+					current:set({ Name = draft.Name, Saved = draft.Saved })
+					code:set(draft.Code)
+				end)
 			end)
 		end
 	end

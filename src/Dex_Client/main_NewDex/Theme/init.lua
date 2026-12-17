@@ -141,9 +141,12 @@ for name, color in COLORS.Dark do
 	colors[name] = State.value(color)
 end
 Theme.Mode:onChange(function(mode)
-	for name, color in COLORS[mode] do
-		colors[name]:set(color)
-	end
+	-- Together, so nothing is drawn with some of the old mode's colors
+	State.batch(function()
+		for name, color in COLORS[mode] do
+			colors[name]:set(color)
+		end
+	end)
 end)
 
 --- Returns a State, errors if the color doesn't exist

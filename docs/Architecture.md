@@ -24,22 +24,26 @@ src/                              NewDex (Script), starts Api
       Shell/                      windows, docking, snapping, launcher, loading screen, goodbye
       Apps/                       Explorer, Properties, Console, Model Viewer, Settings, About,
                                   What's New
+      Boot/                       how Dex starts: its windows, extensions, and closing it
       Extensions/
         CodeExecution/            command bar, script editor, Lumen
         RemoteSpy/                Remote Spy window, store, Format (shared with the server)
 scripts/                          lune run scripts/changelog: What's New's data from the changelog
+                                  lune run scripts/types: checks the types of --!strict files
 tests/                            Lune tests
 ```
 
 `tests/DexLayers.spec.luau` checks which folders may require which. Core uses nothing else,
-Stores never create UI, and apps don't use each other.
+Stores never create UI, and apps don't use each other. `init.client.lua` makes the stores and the launcher,
+and `Boot` connects the apps to them.
 
 ## Reactive interface
 
 Interface code builds instances with `New(scope, className, props)`. A prop can be a `State`,
 and the instance then follows it. Each window, row and popup owns a `Scope`, which disconnects,
 destroys and cancels everything it created when it's cleared. Unloading Dex destroys the root
-scope. Long lists use `VirtualList`, which only creates rows for the visible part of a list.
+scope. `State.batch` changes several States as one. Long lists use `VirtualList`, which only creates rows for the visible part of a list.
+[Working on the interface](UI.md) explains how to change it.
 
 ## Requests
 

@@ -102,11 +102,12 @@ local tree = {
 	},
 	Core = { Input = "Input", New = "New", State = "State" },
 	Theme = { Motion = "Motion", Sounds = "Sounds" },
-	Shell = { Geometry = "Geometry" },
+	Shell = { Geometry = "Geometry", Workspace = {} },
 }
 for _, folder in tree do
 	folder.Parent = tree
 end
+tree.Shell.Workspace.Parent = tree.Shell
 
 local function fakeRequire(target)
 	if target == tree.Theme then
@@ -290,9 +291,36 @@ local function isInside(object, ancestor)
 	return false
 end
 
+--- Runs the real Workspace's init, and the modules beside it as it requires them
+local function loadWorkspace(extra: { [string]: any })
+	local folder = tree.Shell.Workspace
+	local loaded = {}
+	local environment = table.clone(globals)
+	for key, value in extra do
+		environment[key] = value
+	end
+	environment.require = function(target)
+		if type(target) ~= "table" or target.Module == nil then
+			return fakeRequire(target)
+		end
+		local name = target.Module
+		if loaded[name] == nil then
+			local own = table.clone(environment)
+			own.script = { Parent = folder }
+			loaded[name] = Helpers.load(`{ROOT}Shell/Workspace/{name}.lua`, own)
+		end
+		return loaded[name]
+	end
+	for _, name in { "Animate", "Drag", "Frame", "Hints", "Metrics", "Resizer", "Screen", "Sides", "Types" } do
+		(folder :: any)[name] = { Module = name }
+	end
+	environment.script = folder
+	return Helpers.load(`{ROOT}Shell/Workspace/init.lua`, environment)
+end
+
 --- A Workspace on a gui of that size, and a function to add windows to it
 local function newWorkspace(screen, touch: boolean?)
-	local Workspace = load("Shell", "Workspace", { game = game(touch == true) })
+	local Workspace = loadWorkspace({ game = game(touch == true) })
 	local scope = Scope.new()
 	local gui = instance("ScreenGui")
 	gui.AbsoluteSize = screen
@@ -405,7 +433,7 @@ do
 	title.InputBegan:Fire(click)
 	local drag = drags[#drags]
 	drag.Move(Vector2.new(0, 0), Vector2.new(-startX - 30, -startY))
-	assert(workspace._preview.Visible and workspace._zone.Side == "Left", "the left side's zone shows")
+	assert(workspace.Hints.Preview.Visible and workspace.Hints.Zone.Side == "Left", "the left side's zone shows")
 	drag.End(Vector2.new(0, 0))
 	assert(console.Docked:get() == "Left", "it docks on the left")
 end
@@ -420,9 +448,9 @@ do
 	console.Open:set(true)
 	local _, y, _, height = frameBox(explorer)
 	assert(y == 44 and height == 720 - 44, `the left side starts below the buttons ({y}, {height})`)
-	workspace:_float(console, Vector2.new(500, 0))
+	workspace:Float(console, Vector2.new(500, 0))
 	assert(console.FloatPosition.Y == 0, "a window between the buttons stays at the top")
-	workspace:_float(console, Vector2.new(1000, 0))
+	workspace:Float(console, Vector2.new(1000, 0))
 	assert(console.FloatPosition.Y == 44, "one under the right buttons moves below them")
 	topbarFree = nil
 end
@@ -433,13 +461,13 @@ do
 	local explorer = add("Explorer", nil, "Right")
 	local console = add("Console", Vector2.new(720, 420))
 	explorer.Open:set(true)
-	workspace._sides.Right.Tab.Activated:Fire()
-	assert(workspace._sides.Right.Hidden:get(), "the tab collapses the side")
+	workspace.Sides.Right.Tab.Activated:Fire()
+	assert(workspace.Sides.Right.Hidden:get(), "the tab collapses the side")
 	console.Open:set(true)
 	assert(console.Docked:get() == nil, "the console opens floating")
 	button(console, "»").Activated:Fire()
 	assert(console.Docked:get() == "Right", "the dock button docks it")
-	assert(not workspace._sides.Right.Hidden:get(), "docking shows the side it went to")
+	assert(not workspace.Sides.Right.Hidden:get(), "docking shows the side it went to")
 	assert(console.Frame.Visible and explorer.Frame.Visible, "the docked windows can be seen")
 end
 
@@ -484,7 +512,7 @@ do
 	x, y, width, height = frameBox(console)
 	assert(x >= 0 and y >= 0 and x + width <= 1000 and y + height <= 600, "Show brings all of it into view")
 	assert(console.IsShown(), "and then it's shown")
-	assert(workspace._sides.Right.Hidden:get() == false, "nothing else changes")
+	assert(workspace.Sides.Right.Hidden:get() == false, "nothing else changes")
 end
 
 -- Show brings a window into view: it shows a collapsed side, or puts a covered window in front
@@ -494,10 +522,10 @@ do
 	local console = add("Console", Vector2.new(720, 420))
 	local editor = add("Script Editor", Vector2.new(820, 520))
 	explorer.Open:set(true)
-	workspace._sides.Right.Tab.Activated:Fire()
+	workspace.Sides.Right.Tab.Activated:Fire()
 	assert(explorer.Open:get() and not explorer.IsShown(), "a window on a collapsed side isn't shown")
 	explorer.Show()
-	assert(not workspace._sides.Right.Hidden:get() and explorer.IsShown(), "Show opens the collapsed side")
+	assert(not workspace.Sides.Right.Hidden:get() and explorer.IsShown(), "Show opens the collapsed side")
 
 	console.Open:set(true)
 	editor.Open:set(true)
@@ -517,7 +545,7 @@ do
 	assert(console.IsShown(), "with the editor closed, the console can be seen")
 	local about = add("About", Vector2.new(340, 360))
 	about.Open:set(true)
-	workspace:_fit(about, Vector2.new(0, 0))
+	workspace:Fit(about, Vector2.new(0, 0))
 	assert(about.IsShown() and console.IsShown(), "a window in front that doesn't cover the console doesn't hide it")
 end
 
@@ -528,7 +556,7 @@ do
 	local properties = add("Properties", nil, "Right")
 	explorer.Open:set(true)
 	properties.Open:set(true)
-	local windows = workspace._sides.Right.Windows
+	local windows = workspace.Sides.Right.Windows
 	assert(windows[1] == explorer and windows[2] == properties, "Explorer starts above Properties")
 	explorer.Open:set(false)
 	explorer.Open:set(true)
@@ -547,11 +575,11 @@ do
 		-- Docking goes by the pointer: the window at the edge isn't enough, the pointer has to be in the strip
 		local startX = window.Frame.Position.X.Offset
 		drag.Move(Vector2.new(300, 200), Vector2.new(-startX + 10, 0))
-		assert(not workspace._preview.Visible, "the window at the edge, with the pointer far from it")
+		assert(not workspace.Hints.Preview.Visible, "the window at the edge, with the pointer far from it")
 		drag.Move(Vector2.new(10, 200), Vector2.new(-startX + 10, 0))
-		assert(workspace._preview.Visible, "the pointer in the strip")
+		assert(workspace.Hints.Preview.Visible, "the pointer in the strip")
 		drag.End(Vector2.new(10, 200))
-		assert(not workspace._preview.Visible, "and goes once it's dropped")
+		assert(not workspace.Hints.Preview.Visible, "and goes once it's dropped")
 		assert(window.Docked:get() == "Left", "dragged to the left edge, it docks there")
 	end
 
@@ -564,7 +592,7 @@ do
 	local leftX, _, leftWidth = frameBox(model)
 	local rightX = frameBox(explorer)
 	assert(leftX == 0 and leftX + leftWidth + 120 <= rightX, `the sides cover the game ({leftWidth}, {rightX})`)
-	assert(not workspace._sides.Right.Hidden:get(), "both sides are shown")
+	assert(not workspace.Sides.Right.Hidden:get(), "both sides are shown")
 
 	local narrow, narrowGui, addNarrow = newWorkspace(Vector2.new(500, 600))
 	local narrowExplorer = addNarrow("Explorer", nil, "Right")
@@ -572,21 +600,21 @@ do
 	narrowExplorer.Open:set(true)
 	narrowModel.Open:set(true)
 	dockLeft(narrowModel, narrow)
-	assert(narrow._sides.Right.Hidden:get() and not narrow._sides.Left.Hidden:get(), "too narrow: the other side hides")
-	narrow._sides.Right.Tab.Activated:Fire()
-	assert(not narrow._sides.Right.Hidden:get() and narrow._sides.Left.Hidden:get(), "its tab swaps them")
+	assert(narrow.Sides.Right.Hidden:get() and not narrow.Sides.Left.Hidden:get(), "too narrow: the other side hides")
+	narrow.Sides.Right.Tab.Activated:Fire()
+	assert(not narrow.Sides.Right.Hidden:get() and narrow.Sides.Left.Hidden:get(), "its tab swaps them")
 
 	-- A side hidden only to make room comes back once there's room again
 	narrowExplorer.Open:set(false)
-	assert(not narrow._sides.Left.Hidden:get(), "with the right side empty, the left side comes back")
+	assert(not narrow.Sides.Left.Hidden:get(), "with the right side empty, the left side comes back")
 	narrowExplorer.Open:set(true)
-	assert(narrow._sides.Left.Hidden:get(), "docking on the right hides the left side again")
+	assert(narrow.Sides.Left.Hidden:get(), "docking on the right hides the left side again")
 	narrowGui.AbsoluteSize = Vector2.new(1280, 600)
-	assert(not narrow._sides.Left.Hidden:get(), "on a wider screen it comes back")
-	assert(not narrow._sides.Right.Hidden:get(), "and both sides show")
-	narrow._sides.Left.Tab.Activated:Fire()
+	assert(not narrow.Sides.Left.Hidden:get(), "on a wider screen it comes back")
+	assert(not narrow.Sides.Right.Hidden:get(), "and both sides show")
+	narrow.Sides.Left.Tab.Activated:Fire()
 	narrowGui.AbsoluteSize = Vector2.new(1300, 600)
-	assert(narrow._sides.Left.Hidden:get(), "a side hidden with its tab stays hidden")
+	assert(narrow.Sides.Left.Hidden:get(), "a side hidden with its tab stays hidden")
 end
 
 -- Touch screens get larger grips and buttons, and grips sit outside the side
@@ -596,7 +624,7 @@ do
 	local properties = add("Properties", nil, "Right")
 	explorer.Open:set(true)
 	properties.Open:set(true)
-	local side = workspace._sides.Right
+	local side = workspace.Sides.Right
 	local edge, split = side.Edge, side.Splits[1]
 	assert(edge.Size.X.Offset >= 20 and split.Size.Y.Offset >= 20, "grips are large enough for a finger")
 	local sideX = explorer.Frame.Position.X.Offset
@@ -657,7 +685,7 @@ do
 		second.Properties.Position.Y.Offset == explorer.Frame.Size.Y.Offset,
 		"and Properties into the slot under it, so the Explorer doesn't move again"
 	)
-	local tab = workspace._sides.Right.Tab
+	local tab = workspace.Sides.Right.Tab
 	local tabSlides = {}
 	for _, tween in modules.Motion.Tweens do
 		if tween.Object == tab and tween.Info.Delay then

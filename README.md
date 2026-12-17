@@ -100,7 +100,8 @@ The documentation is published at **https://drewbokman.github.io/NewDex/**. Its 
 
 ## Development
 
-Tools are pinned in `aftman.toml`: Rojo, Selene and Lune.
+Tools are pinned in `aftman.toml`: Rojo, Selene, Lune and luau-lsp. To change
+the interface, start with [docs/UI.md](docs/UI.md).
 
 ```bash
 aftman install

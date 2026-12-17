@@ -3,7 +3,7 @@
 local fs = require("@lune/fs")
 
 local ROOT = "src/Dex_Client/main_NewDex"
-local FOLDERS = { "Core", "Theme", "Components", "Data", "Stores", "Actions", "Shell", "Apps" }
+local FOLDERS = { "Core", "Theme", "Components", "Data", "Stores", "Actions", "Shell", "Apps", "Boot" }
 
 -- What each folder may use, besides itself
 local ALLOWED = {
@@ -15,6 +15,8 @@ local ALLOWED = {
 	Actions = { "Core", "Stores" },
 	Shell = { "Core", "Theme", "Components" },
 	Apps = { "Core", "Theme", "Components", "Stores" },
+	-- Puts the others together, so nothing else may use it
+	Boot = { "Core", "Theme", "Components", "Data", "Stores", "Actions", "Shell", "Apps" },
 }
 
 -- The folder or file that a require resolves to, as a list of names below ROOT

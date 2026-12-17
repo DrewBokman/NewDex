@@ -18,18 +18,10 @@ local Players = game:GetService("Players")
 
 local VERSION = "NewDex 1.5.0"
 
-local AboutApp = require(script.Apps.About)
-local Changelog = require(script.Data.Changelog)
-local ChangelogApp = require(script.Apps.Changelog)
 local ClientAccess = require(script.Stores.ClientAccess)
 local ClickToSelect = require(script.Apps.Explorer.ClickToSelect)
-local ConsoleApp = require(script.Apps.Console)
-local Contexts = require(script.Stores.Contexts)
-local ContextSwitcher = require(script.Shell.ContextSwitcher)
-local Credits = require(script.Data.Credits)
 local Dialog = require(script.Components.Dialog)
-local Editors = require(script.Components.Editors)
-local ExplorerApp = require(script.Apps.Explorer)
+local Extensions = require(script.Boot.Extensions)
 local Goodbye = require(script.Shell.Goodbye)
 local Instances = require(script.Actions.Instances)
 local InstanceTree = require(script.Stores.InstanceTree)
@@ -37,11 +29,8 @@ local Launcher = require(script.Shell.Launcher)
 local LoadingScreen = require(script.Shell.LoadingScreen)
 local LocalActions = require(script.Actions.Local)
 local Logs = require(script.Stores.Logs)
-local Menu = require(script.Components.Menu)
-local ModelViewerApp = require(script.Apps.ModelViewer)
 local New = require(script.Core.New)
 local Properties = require(script.Stores.Properties)
-local PropertiesApp = require(script.Apps.Properties)
 local Reflection = require(script.Data.Reflection)
 local RemoteInstance = require(script.Stores.RemoteInstance)
 local Scope = require(script.Core.Scope)
@@ -50,10 +39,11 @@ local SelectionVisuals = require(script.Apps.Explorer.SelectionVisuals)
 local Server = require(script.Stores.Server)
 local ServerAccess = require(script.Stores.ServerAccess)
 local ServerTree = require(script.Stores.ServerTree)
+local Session = require(script.Boot.Session)
 local Settings = require(script.Stores.Settings)
-local SettingsApp = require(script.Apps.Settings)
 local Sounds = require(script.Theme.Sounds)
 local State = require(script.Core.State)
+local Windows = require(script.Boot.Windows)
 local Workspace = require(script.Shell.Workspace)
 
 local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
@@ -73,62 +63,7 @@ if isPortable then
 	Server.Local = LocalActions()
 end
 
--- linger keeps this script running that long after Dex closes, for the goodbye's sounds
-local function unload(linger: number?)
-	if not scope:IsDestroyed() then
-		Menu.close()
-		scope:Destroy()
-		if linger and linger > 0 then
-			task.delay(linger, function()
-				Sounds.clear()
-				dex:Destroy()
-			end)
-		else
-			Sounds.clear()
-			dex:Destroy()
-		end
-	end
-end
-
--- Two Dexes would get each other's updates
-scope:Connect(playerGui.ChildAdded, function(child)
-	if child.Name == "Dex_Client" and child ~= dex.Parent then
-		unload()
-	end
-end)
-
--- Shows a Roblox notification. SetCore fails until Roblox's own scripts are ready.
-local function notify(title: string, text: string)
-	pcall(function()
-		game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = text, Duration = 6 })
-	end)
-end
-
--- The server closes Dex when it's taken away, and says why. It can also tell the player something, which
--- Stores/Logs also writes to the Server log. Portable Dex has no server to wait for.
-if not isPortable then
-	scope:Add(task.spawn(function()
-		local event = game:GetService("ReplicatedStorage"):WaitForChild("NewDex_LogEvent") :: RemoteEvent
-		if not scope:IsDestroyed() then
-			scope:Connect(event.OnClientEvent, function(message)
-				-- Messages for an older copy of Dex wait until this copy listens
-				if type(message) ~= "table" or not Server.isForThisCopy(message) then
-					return
-				elseif message.Close == true then
-					-- Unloading destroys every Dex gui, so the reason is shown by Roblox
-					local reason = if type(message.Reason) == "string"
-						then message.Reason
-						else "You no longer have access to Dex."
-					notify("Dex closed", reason)
-					warn(`Dex closed: {reason}`)
-					unload()
-				elseif type(message.Notice) == "string" then
-					notify("Dex", message.Notice)
-				end
-			end)
-		end
-	end))
-end
+local unload = Session(scope, dex, playerGui, isPortable)
 
 local loadingScope = scope:Child()
 local setProgress, closeLoading, showFailure = LoadingScreen(loadingScope, playerGui, VERSION)
@@ -188,257 +123,43 @@ local function start()
 	if scope:IsDestroyed() then
 		return
 	end
-	local logs = Logs.new(scope)
-	local viewed = State.value(nil)
-	local settingsOpened = State.value(0)
-	local windows = Workspace.new(scope, shellGui)
-	local showSelection
-	local explorer, propertiesWindow, modelWindow, settingsWindow
-	local contexts = Contexts.new(scope, {
-		Client = client,
-		Server = server,
-		Access = serverAccess,
-		IsShown = function()
-			return explorer.Open:get() or propertiesWindow.Open:get()
-		end,
-		PropertiesShown = function()
-			return propertiesWindow.Open:get()
-		end,
-	})
-	explorer = windows:AddWindow({
-		Title = "Explorer",
-		Dock = "Right",
-		Translucent = true,
-		Build = function(windowScope, content)
-			ContextSwitcher(windowScope, content, {
-				Context = contexts.Current,
-				Solid = true, -- Only the list is see-through
-				OnSelected = if isPortable
-					then nil
-					else function(name)
-						Menu.close()
-						contexts:Switch(name)
-					end,
-				Build = function(appScope, body, name)
-					local context = (contexts :: any)[name]
-					ExplorerApp(appScope, body, {
-						Tree = context.Tree,
-						Selection = context.Selection,
-						Actions = context.Actions,
-						IsServer = name == "Server",
-						API = api,
-						Overlay = overlay,
-						Solid = true,
-						ViewModel = function(instance)
-							viewed:set(instance)
-							modelWindow.Show()
-						end,
-					})
-				end,
-			})
-		end,
-	})
-	propertiesWindow = windows:AddWindow({
-		Title = "Properties",
-		Dock = "Right",
-		Build = function(windowScope, content)
-			ContextSwitcher(windowScope, content, {
-				Context = contexts.Current,
-				Build = function(appScope, body, name)
-					local context = (contexts :: any)[name]
-					PropertiesApp(appScope, body, {
-						Properties = context.Properties,
-						Selection = context.Selection,
-						Settings = Settings,
-						Overlay = overlay,
-						OpenEditor = function(typeName, value, onApply)
-							Editors(appScope, overlay, typeName, value, onApply)
-						end,
-					})
-				end,
-			})
-		end,
-	})
-	local consoleOpen = State.value(false)
-	local console
-	local consoleWindow = windows:AddWindow({
-		Title = "Console",
-		Size = Vector2.new(720, 420),
-		Build = function(windowScope, content)
-			console = ConsoleApp(windowScope, content, {
-				Logs = logs,
-				Open = consoleOpen,
-				-- An instance printed by code run with Dex: select it in the Explorer
-				OnLink = function(link)
-					task.spawn(function()
-						if contexts:ShowPrinted(link) then
-							explorer.Show()
-						else
-							logs:Add(
-								if link.Token then "Server" else "Client",
-								"That instance doesn't exist anymore.",
-								Enum.MessageType.MessageWarning
-							)
-						end
-					end)
-				end,
-				Views = if isPortable then { "Client" } else { "Client", "Server" },
-			})
-		end,
-	})
-	scope:Add(consoleWindow.Open:onChange(function(open)
-		consoleOpen:set(open)
-	end))
-	modelWindow = windows:AddWindow({
-		Title = "Model Viewer",
-		Size = Vector2.new(380, 300),
-		Build = function(windowScope, content)
-			ModelViewerApp(windowScope, content, {
-				Viewed = viewed,
-				Overlay = overlay,
-				GetPath = function(instance)
-					return client.Actions:GetPath(instance)
-				end,
-				Close = function()
-					modelWindow.Open:set(false)
-				end,
-			})
-		end,
-	})
-	scope:Add(modelWindow.Open:onChange(function(open)
-		if not open then
-			viewed:set(nil)
-		end
-	end))
-	settingsWindow = windows:AddWindow({
-		Title = "Settings",
-		Size = Vector2.new(360, 480),
-		Build = function(windowScope, content)
-			SettingsApp(windowScope, content, {
-				Settings = Settings,
-				Opened = settingsOpened,
-				OnChanged = function(category)
-					if category == "ScriptEditor" then
-						return -- The editor reads its settings as it needs them
-					end
-					for _, context in { client, server } do
-						if category == "Explorer" then
-							context.Tree:Refresh()
-						else
-							context.Properties.Refresh()
-						end
-					end
-					showSelection()
-				end,
-			})
-		end,
-	})
-	scope:Add(settingsWindow.Open:onChange(function()
-		settingsOpened:set(settingsOpened:get() + 1)
-	end))
-	local aboutWindow = windows:AddWindow({
-		Title = "About",
-		Size = Vector2.new(340, 360),
-		Build = function(windowScope, content)
-			AboutApp(windowScope, content, { Version = VERSION, Credits = Credits })
-		end,
-	})
-	local changelogWindow = windows:AddWindow({
-		Title = "What's New",
-		Size = Vector2.new(380, 440),
-		Build = function(windowScope, content)
-			ChangelogApp(windowScope, content, { Releases = Changelog })
-		end,
-	})
-	for _, context in { client, server } do
-		scope:Add(propertiesWindow.Open:onChange(function()
-			context.Selection.Pick:set(nil)
-		end))
-	end
 	local shownSelection = { Items = State.value({}) }
-	showSelection = function()
+	local contexts
+	local function showSelection()
 		-- Cloned so it updates even if only settings changed
 		shownSelection.Items:set(table.clone(contexts:Get().Selection.Items:get()))
 	end
+	local windows = Workspace.new(scope, shellGui)
+	local options = {
+		API = api,
+		Version = VERSION,
+		Portable = isPortable,
+		Overlay = overlay,
+		Logs = Logs.new(scope),
+		Client = client,
+		Server = server,
+		ServerAccess = serverAccess,
+		OnSettingsChanged = showSelection,
+	}
+	local made = Windows.create(scope, windows, options)
+	contexts = made.Contexts
 	scope:Add(contexts.Current:onChange(showSelection))
 	scope:Add(client.Selection.Items:onChange(showSelection))
 	scope:Add(server.Selection.Items:onChange(showSelection))
 	SelectionVisuals(scope, playerGui, shownSelection, Settings)
 	ClickToSelect(scope, contexts, Settings)
 
-	-- A launcher entry for a window
-	local function toApp(name, window)
-		return {
-			Name = name,
-			Open = window.Open,
-			SetOpen = function(open)
-				window.Open:set(open)
-			end,
-			Show = window.Show,
-			IsShown = window.IsShown,
-		}
-	end
-
-	local apps = {
-		toApp("Explorer", explorer),
-		toApp("Properties", propertiesWindow),
-		toApp("Console", consoleWindow),
-		toApp("Model Viewer", modelWindow),
-		toApp("Settings", settingsWindow),
-		toApp("About", aboutWindow),
-		toApp("What's New", changelogWindow),
-	}
-
-	-- Asked before Dex unloads: each returns what would be lost, or nil
-	local unloadChecks: { () -> string? } = {}
-	for _, module in script.Extensions:GetChildren() do
-		local ok, problem = pcall(function()
-			require(module)({
-				Scope = scope,
-				API = api,
-				--- True when there's no NewDex server; Stores.Server's Local actions can be extended
-				Portable = isPortable,
-				Overlay = overlay,
-				Console = table.freeze({
-					Window = consoleWindow,
-					Content = console.Content,
-					View = console.View,
-					Footer = console.Footer,
-					AddButton = console.AddButton,
-					--- Adds a line to the "Client" or "Server" log, as an Enum.MessageType
-					Log = function(context: string, message: string, messageType: Enum.MessageType)
-						logs:Add(context, message, messageType)
-					end,
-				}),
-				--- options are the same as Workspace:AddWindow
-				AddWindow = function(options)
-					local window = windows:AddWindow(options)
-					table.insert(apps, 4, toApp(options.Title, window))
-					return window
-				end,
-				--- check() is asked before Dex unloads, and returns what would be lost, such as unsaved work, or nil
-				AddUnloadCheck = function(check: () -> string?)
-					table.insert(unloadChecks, check)
-				end,
-			})
-		end)
-		if not ok then
-			warn(`Dex extension {module.Name} failed to load: {problem}`)
-		end
-	end
+	local whatWouldBeLost = Extensions(scope, script.Extensions, windows, made, options)
 
 	local launcher = Launcher(scope, launcherGui, {
-		Apps = apps,
+		Apps = made.Apps,
 		OnUnload = function()
 			-- Portable Dex keeps saved scripts only until it's unloaded, and comes back when the player rejoins
 			local message = if isPortable
 				then "Dex will close until you rejoin, and scripts will be lost, including saved ones."
 				else "All Dex windows will close."
-			for _, check in unloadChecks do
-				local ok, lost = pcall(check)
-				if ok and type(lost) == "string" and lost ~= "" then
-					message ..= ` {lost}`
-				end
+			for _, lost in whatWouldBeLost() do
+				message ..= ` {lost}`
 			end
 			Dialog(scope, overlay, {
 				Title = "Unload Dex?",
@@ -464,7 +185,7 @@ local function start()
 	Sounds.play("Ready")
 	launcherGui.Enabled = true
 	launcher.Enter(0.3)
-	windows:Enter({ explorer, propertiesWindow }, 0.1)
+	windows:Enter({ made.Explorer, made.Properties }, 0.1)
 end
 
 -- If anything fails, say so instead of leaving the loading screen up, then clean up what was made

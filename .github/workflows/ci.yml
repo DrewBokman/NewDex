@@ -23,6 +23,11 @@ jobs:
       - name: Lint
         run: selene src module adonis scripts
 
+      - name: Check types
+        run: |
+          curl -fsSLo globalTypes.d.luau https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.55.0/scripts/globalTypes.d.luau
+          lune run scripts/types globalTypes.d.luau
+
       # What's New is made from docs/Changelog.md. The build below always uses it as the changelog is
       # now. On main, it's committed back only when the changelog brought something new, so the
       # changelog is the only file to edit. That commit starts no workflows: [skip ci] skips them, and

@@ -1,8 +1,13 @@
+--!strict
 -- New(scope, className, props, children?). Props can be States, and On = { Event = handler }.
 
 local State = require(script.Parent.State)
 
-local DEFAULTS = {
+export type Props = { [string]: any }
+-- What New needs from a Core.Scope
+type Owner = { Add: (self: any, object: any) -> any, Connect: (self: any, event: any, handler: any) -> any }
+
+local DEFAULTS: { [string]: Props } = {
 	Frame = { BorderSizePixel = 0, BackgroundTransparency = 1 },
 	TextLabel = { BorderSizePixel = 0, BackgroundTransparency = 1, Text = "", TextXAlignment = Enum.TextXAlignment.Left },
 	TextButton = { BorderSizePixel = 0, BackgroundTransparency = 1, Text = "", AutoButtonColor = false },
@@ -21,33 +26,36 @@ local DEFAULTS = {
 	UIStroke = { ApplyStrokeMode = Enum.ApplyStrokeMode.Border },
 }
 
-return function(scope, className: string, props, children)
-	local instance = scope:Add(Instance.new(className))
+return function(scope: Owner, className: string, props: Props?, children: { Instance }?): any
+	local instance: any = scope:Add((Instance.new :: any)(className))
 
-	for property, value in DEFAULTS[className] or {} do
-		(instance :: any)[property] = value
+	local defaults: Props, given: Props = DEFAULTS[className] or {}, props or {}
+	for property, value in defaults do
+		instance[property] = value
 	end
-	for property, value in props or {} do
+	for property, value in given do
 		if property == "Parent" or property == "On" then
 			continue
 		elseif State.is(value) then
 			scope:Add(value:observe(function(current)
-				(instance :: any)[property] = current
+				instance[property] = current
 			end))
 		else
-			(instance :: any)[property] = value
+			instance[property] = value
 		end
 	end
-	for _, child in children or {} do
-		child.Parent = instance
-	end
-	if props and props.On then
-		for event, handler in props.On do
-			scope:Connect((instance :: any)[event], handler)
+	if children then
+		for _, child in children do
+			child.Parent = instance
 		end
 	end
-	if props and props.Parent then
-		instance.Parent = props.Parent
+	if given.On then
+		for event, handler in given.On do
+			scope:Connect(instance[event], handler)
+		end
+	end
+	if given.Parent then
+		instance.Parent = given.Parent
 	end
 
 	return instance

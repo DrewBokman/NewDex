@@ -4,5 +4,6 @@
 /*.rbxl
 /*.rbxlx
 /sourcemap.json
+/globalTypes.d.luau
 *.tmp
 /site

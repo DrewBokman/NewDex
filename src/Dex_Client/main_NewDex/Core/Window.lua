@@ -1,3 +1,4 @@
+--!strict
 -- Works out which rows of a VirtualList to show
 
 local Window = {

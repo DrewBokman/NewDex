@@ -76,8 +76,10 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 		Title = if isColor then "ColorSequence" else "NumberSequence",
 		Size = Vector2.new(WIDTH + 40, height + 78),
 		OnReset = function()
-			selected:set(1)
-			points:set(initial)
+			State.batch(function()
+				selected:set(1)
+				points:set(initial)
+			end)
 		end,
 		OnApply = function()
 			onApply(toSequence(points:get(), isColor))
@@ -262,8 +264,10 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 				end
 				local list, index = Sequence.add(points:get(), new)
 				if list then
-					selected:set(index)
-					points:set(list)
+					State.batch(function()
+						selected:set(index)
+						points:set(list)
+					end)
 				else
 					refusal:set(`A sequence can have at most {Sequence.MAX_POINTS} keypoints`)
 				end
@@ -325,8 +329,10 @@ return function(parentScope, overlay: ScreenGui, isColor: boolean, value, onAppl
 						return
 					end
 					local index = selected:get()
-					selected:set(index - 1)
-					points:set(Sequence.remove(points:get(), index))
+					State.batch(function()
+						selected:set(index - 1)
+						points:set(Sequence.remove(points:get(), index))
+					end)
 				end,
 				Props = {
 					Name = "DeleteButton",

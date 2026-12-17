@@ -9,6 +9,12 @@ local Geometry = {
 	KEEP_VISIBLE = 60, -- Width of a floating window that stays on screen when it's dragged off the side
 }
 
+-- Where something is on the screen
+export type Box = { Position: Vector2, Size: Vector2 }
+-- A line that shows what a window lined up with
+export type Guide = { Axis: string, At: number, From: number, To: number }
+type Line = { At: number, From: number?, To: number?, Center: boolean? }
+
 --- The size a floating window is shown at: the size it wants, but never larger than the screen
 function Geometry.floatSize(wanted: Vector2, screen: Vector2): Vector2
 	local available = screen - Geometry.MARGIN
@@ -38,8 +44,8 @@ end
 	the part of the top bar left for games, as GuiService.TopbarInset gives it (Min and Max): whatever is left
 	or right of it, as tall as it, has Roblox's buttons.
 ]]
-function Geometry.topbarBlocked(freeMin: Vector2, freeMax: Vector2, screenX: number)
-	local blocked = {}
+function Geometry.topbarBlocked(freeMin: Vector2, freeMax: Vector2, screenX: number): { Box }
+	local blocked: { Box } = {}
 	local height = freeMax.Y
 	if height <= 0 then
 		return blocked
@@ -55,7 +61,7 @@ end
 
 --- How far down something across the top of the screen, from x and width wide, starts to stay clear of
 --- the blocked parts: below the ones it's under, or 0
-function Geometry.clearTop(x: number, width: number, blocked): number
+function Geometry.clearTop(x: number, width: number, blocked: { Box }): number
 	local top = 0
 	for _, box in blocked do
 		if x < box.Position.X + box.Size.X and box.Position.X < x + width then
@@ -71,9 +77,9 @@ end
 	and the edges of other boxes near it the other way. From and To is how far the line's guide reaches, or
 	nil for the box's own extent. Center lines line up the box's middle, with centers true.
 ]]
-local function lines(axis: string, position: Vector2, size: Vector2, screen: Vector2, boxes, distance: number, top: number?, centers: boolean?)
+local function lines(axis: string, position: Vector2, size: Vector2, screen: Vector2, boxes: { Box }, distance: number, top: number?, centers: boolean?): { Line }
 	local other = if axis == "X" then "Y" else "X"
-	local result = {
+	local result: { Line } = {
 		{ At = 0 },
 		{ At = screen[axis] },
 	}
@@ -98,8 +104,8 @@ end
 
 -- The closest line within distance to one of the box's ends (offsets from its start), or to its middle for
 -- center lines. Returns the box's new start and the line, or nil.
-local function nearest(current: number, length: number, candidates, ends: { number }, distance: number)
-	local start, line, closest = nil, nil, math.huge
+local function nearest(current: number, length: number, candidates: { Line }, ends: { number }, distance: number): (number?, Line?)
+	local start: number?, line: Line?, closest = nil, nil, math.huge
 	for _, candidate in candidates do
 		for _, ending in if candidate.Center then { length / 2 } else ends do
 			local gap = math.abs(current + ending - candidate.At)
@@ -113,10 +119,10 @@ end
 
 -- A guide for a line the box lined up with: { Axis, At, From, To }, reaching over the box and what it
 -- lined up with
-local function guide(axis: string, line, position: Vector2, size: Vector2)
+local function guide(axis: string, line: Line, position: Vector2, size: Vector2): Guide
 	local other = if axis == "X" then "Y" else "X"
 	local from, to = position[other], position[other] + size[other]
-	if line.From then
+	if line.From and line.To then
 		from, to = math.min(from, line.From), math.max(to, line.To)
 	end
 	return { Axis = axis, At = line.At, From = from, To = to }
@@ -129,7 +135,7 @@ end
 	way, so windows across the screen don't. Each axis snaps on its own. Returns the position and the guides
 	to show, { { Axis, At, From, To } }.
 ]]
-function Geometry.snap(position: Vector2, size: Vector2, screen: Vector2, boxes, distance: number, top: number?)
+function Geometry.snap(position: Vector2, size: Vector2, screen: Vector2, boxes: { Box }, distance: number, top: number?): (Vector2, { Guide })
 	local result, lined = { X = position.X, Y = position.Y }, {}
 	for _, axis in { "X", "Y" } do
 		local candidates = lines(axis, position, size, screen, boxes, distance, top, true)
@@ -153,7 +159,7 @@ end
 	its right and bottom edges line up with the same lines, except the screen's middle. Returns the size and
 	the guides.
 ]]
-function Geometry.snapResize(position: Vector2, size: Vector2, screen: Vector2, boxes, distance: number, top: number?)
+function Geometry.snapResize(position: Vector2, size: Vector2, screen: Vector2, boxes: { Box }, distance: number, top: number?): (Vector2, { Guide })
 	local result, lined = { X = size.X, Y = size.Y }, {}
 	for _, axis in { "X", "Y" } do
 		local candidates = lines(axis, position, size, screen, boxes, distance, top, false)
@@ -185,10 +191,10 @@ function Geometry.resizeBox(
 	delta: Vector2,
 	minimum: Vector2,
 	screen: Vector2,
-	boxes,
+	boxes: { Box },
 	distance: number,
 	top: number?
-): (Vector2, Vector2, { any })
+): (Vector2, Vector2, { Guide })
 	local low = { X = position.X, Y = position.Y }
 	local high = { X = position.X + size.X, Y = position.Y + size.Y }
 	local lined = {}

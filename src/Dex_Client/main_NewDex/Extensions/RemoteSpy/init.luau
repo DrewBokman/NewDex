@@ -188,8 +188,10 @@ return function(dex)
 				{
 					Text = "Show only this remote",
 					OnActivated = function()
-						exact:set(call.Remote)
-						query:set(call.Remote)
+						State.batch(function()
+							exact:set(call.Remote)
+							query:set(call.Remote)
+						end)
 					end,
 				},
 				{
